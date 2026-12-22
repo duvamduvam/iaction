@@ -7,7 +7,9 @@
  * (secret `veilleur.empreinte.<projet>`, un par projet) ; le service et les
  * outils `relais_*` refusent toute config dont l'empreinte ne correspond pas.
  * Ces méthodes ne sont joignables que par le protocole (stdin du sidecar,
- * tenu par la coquille) : aucun outil d'agent n'écrit ni la config ni le scellé.
+ * tenu par la coquille) et par l'outil `veilleur_configurer` (T-242,
+ * outilVeilleurConfigurer.ts : tours interactifs seulement, accord de
+ * l'utilisateur sur les champs sensibles), jamais par un tour du veilleur.
  *
  *   veilleur.statut {}                → done StatutVeilleur
  *   veilleur.lire {cwd}               → done {config, scellee} | {absent: true} | {invalide}
@@ -61,6 +63,15 @@ export function definirNotificationVeilleur(f: (s: StatutVeilleur) => void): voi
 function leService(): ServiceVeilleur {
   service ??= creerServiceVeilleur({ notifier: (s) => notifier(s) });
   return service;
+}
+
+/** Config modifiée hors du formulaire (outil d'agent) : l'interface la relit. Ne lève jamais. */
+export async function signalerConfigModifiee(): Promise<void> {
+  try {
+    notifier({ ...(await leService().statut()), configModifiee: true });
+  } catch (e) {
+    journal.warn("relais", "modification de la config non signalée à l'interface", { fields: { erreur: errMessage(e) } });
+  }
 }
 
 /** Lancement du sidecar : le veilleur du poste repart seul si sa config le dit. */

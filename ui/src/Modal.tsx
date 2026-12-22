@@ -8,7 +8,7 @@
  * `.orch-modal`, `.attachment-lightbox`). Styles : `.modal-dialog` et son
  * `::backdrop` dans App.css (reprennent l'ancien overlay).
  */
-import { useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 export function Modal({
   label,
@@ -17,10 +17,16 @@ export function Modal({
 }: Readonly<{ label: string; onClose: () => void; children: ReactNode }>) {
   const ref = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => {
+  // T-260 — le contenu n'est monté qu'une fois le <dialog> ouvert : `autoFocus`
+  // agit au montage, et un champ d'un dialogue fermé ne peut pas prendre le
+  // curseur. En useLayoutEffect : aucun affichage intermédiaire vide.
+  const [ouvert, setOuvert] = useState(false);
+
+  useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (!dialog.open) dialog.showModal();
+    setOuvert(true);
     // Fermeture propre au démontage (bouton « Fermer », enregistrement…) :
     // close() rend au navigateur la restauration du focus.
     return () => dialog.close();
@@ -43,7 +49,7 @@ export function Modal({
       // utilisateur restent couvertes.
       onCancel={onClose}
     >
-      {children}
+      {ouvert && children}
     </dialog>
   );
 }

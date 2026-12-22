@@ -105,7 +105,8 @@ function formesDeValeur(v: string): Buffer[] {
 
 /**
  * Config du veilleur (`.iaction/veilleur.json`) : elle AUTORISE l'exécution
- * autonome de messages reçus (T-227). Un agent ne doit jamais l'écrire —
+ * autonome de messages reçus (T-227). Un agent ne l'écrit jamais
+ * directement (voie permise : l'outil `veilleur_configurer`, T-242) —
  * sinon un message piégé pourrait élargir son propre périmètre.
  */
 export function estConfigVeilleur(chemin: string): boolean {
@@ -192,6 +193,12 @@ export function ciblesEcritureShell(commande: string): string[] {
 
 /** Message renvoyé à l'agent : il dit OÙ va un secret, pas seulement « non ». */
 export function messageRefusEcriture(chemin: string): string {
+  if (estConfigVeilleur(chemin)) {
+    return (
+      `Écriture refusée : « ${chemin} » est la config scellée du veilleur. ` +
+      "Elle se modifie par l'outil `mcp__iaction__veilleur_configurer` (conversation de projet, moteur Claude) ou dans la section « Veilleur »."
+    );
+  }
   return (
     `Écriture refusée : « ${chemin} » porterait un secret en clair dans le projet. ` +
     "Un jeton se déclare au coffre d'IAction (écran « Secrets du coffre », ou champ secret du " +

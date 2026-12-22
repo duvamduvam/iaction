@@ -16,7 +16,7 @@ import { assert, lancer, moduleCompile } from "./harness.mjs";
 
 const { demanderASession, listerPourAgent } = await import(moduleCompile("outilsSessionsDistantes.js"));
 const { URL_API } = await import(moduleCompile("sessionsDistantes.js"));
-const { archiverFilsConversation, balayerFilsInactifs, estRelais, handleSessionsDistantesArchiverConversation, INACTIVITE_MAX_MS, lireFils, normaliserFil, versCse } = await import(
+const { archiverFilsConversation, balayerFilsInactifs, estRelais, handleSessionsDistantesArchiverConversation, INACTIVITE_MAX_MS, lireFils, lireOrganisation, normaliserFil, versCse } = await import(
   moduleCompile("filsSessionsDistantes.js")
 );
 
@@ -247,4 +247,26 @@ await lancer("handler sessionsDistantes.archiverConversation : paramètre vérif
   assert(evenements[0][0] === "error" && evenements[0][2].includes("conversationId"), "paramètre manquant");
   await handleSessionsDistantesArchiverConversation("r2", { conversationId: "conv-sans-fil" }, emitter);
   assert(evenements[1][0] === "done" && evenements[1][2].archivees === 0, JSON.stringify(evenements[1]));
+});
+
+await lancer("T-218 — organisation : .claude.json du compte, repli sur l'ancien emplacement, sinon erreur", async () => {
+  const ecrire = async (chemin, doc) => {
+    await fsp.mkdir(path.dirname(chemin), { recursive: true });
+    await fsp.writeFile(chemin, JSON.stringify(doc));
+  };
+  const home = path.join(dossier, "home");
+  const configDir = path.join(dossier, "compte2");
+  await ecrire(path.join(home, ".claude", ".credentials.json"), { organizationUuid: "org-ancienne" });
+  assert(lireOrganisation({ home }) === "org-ancienne", "ancien emplacement en repli");
+  await ecrire(path.join(home, ".claude.json"), { oauthAccount: { organizationUuid: "org-perso" } });
+  assert(lireOrganisation({ home }) === "org-perso", "compte par défaut : ~/.claude.json");
+  await ecrire(path.join(configDir, ".claude.json"), { oauthAccount: { organizationUuid: "org-teams" } });
+  assert(lireOrganisation({ home, configDir }) === "org-teams", "CLAUDE_CONFIG_DIR : son propre .claude.json");
+  let message = "";
+  try {
+    lireOrganisation({ home: path.join(dossier, "vide") });
+  } catch (err) {
+    message = err.message;
+  }
+  assert(message.includes("organizationUuid") && message.includes(".claude.json"), message);
 });

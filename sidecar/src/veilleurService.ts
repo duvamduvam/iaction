@@ -41,12 +41,13 @@ import { globalConfigRoot } from "./appPaths.js";
 import { errMessage } from "./base.js";
 import * as journalApp from "./journal.js";
 import { coffreChiffreContient, etatDuCoffre, readSecrets, type EtatCoffre } from "./mcpSecrets.js";
-import { ecrireRecu } from "./relaisFichiers.js";
+import { creerDossierArrivee, ecrireRecu, nomDossierArrivee } from "./relaisFichiers.js";
 import { creerClientBoite } from "./veilleurBoite.js";
 import { CADENCE_DEFAUT_SEC, lireConfigVeilleur, MOTIF_SCELLE, scellePour, type ConfigVeilleur } from "./veilleurConfig.js";
 import { uneReleve, type BilanReleve, type ClientBoite, type EtatVeilleur, type JournalVeilleur, type LanceurTour, type RecevoirPiece } from "./veilleurCycle.js";
 import { creerEtatFichier } from "./veilleurEtat.js";
 import { creerMemoireFils, type MemoireFils } from "./veilleurFils.js";
+import { creerHistorique, type Historique } from "./veilleurHistorique.js";
 import { creerLanceur } from "./veilleurLanceur.js";
 import { collecterSortie, nettoyerSorties, preparerSortie, supprimerSortie } from "./veilleurSortie.js";
 
@@ -65,6 +66,8 @@ export interface StatutVeilleur {
   toursAujourdhui: number;
   /** Une relève (donc peut-être un tour) est en cours. */
   enCours: boolean;
+  /** Événement seulement (T-242) : la config a changé hors du formulaire, l'interface la relit. */
+  configModifiee?: true;
 }
 
 export interface DepsService {
@@ -79,7 +82,9 @@ export interface DepsService {
   lireCa?: (chemin: string) => Promise<string>;
   creerEtat?: (chemin: string) => EtatVeilleur;
   fils?: MemoireFils;
-  lanceur?: (cwd: string, config: ConfigVeilleur, journal: JournalVeilleur, fils: MemoireFils, surBlocage: (motif: string) => void) => LanceurTour;
+  /** Historique consultable (T-232) ; défaut : `<dossier>/historique.jsonl`. */
+  historique?: Historique;
+  lanceur?: (cwd: string, config: ConfigVeilleur, journal: JournalVeilleur, fils: MemoireFils, surBlocage: (motif: string) => void, historique: Historique) => LanceurTour;
   releve?: typeof uneReleve;
   /** Répétition (défaut : `setInterval`) ; rend l'annulation. */
   repeter?: (fn: () => void, ms: number) => () => void;
@@ -147,10 +152,12 @@ export function creerServiceVeilleur(deps: DepsService = {}): ServiceVeilleur {
       creerClientBoite({ url: new URL(c.url), jeton, ca, env: c.proxy ? { ...process.env, HTTPS_PROXY: c.proxy } : process.env }));
   const etat = (deps.creerEtat ?? creerEtatFichier)(path.join(dossier, "etat.json"));
   const fils = deps.fils ?? creerMemoireFils(path.join(dossier, "fils.json"));
+  const journal = deps.journal ?? journalParDefaut;
+  const historique = deps.historique ?? creerHistorique(path.join(dossier, "historique.jsonl"), journal);
   const fabriqueLanceur =
     deps.lanceur ??
-    ((cwd: string, config: ConfigVeilleur, journal: JournalVeilleur, f: MemoireFils, surBlocage: (motif: string) => void) =>
-      creerLanceur({ cwd, config, journal, fils: f, surBlocage }));
+    ((cwd: string, config: ConfigVeilleur, journal: JournalVeilleur, f: MemoireFils, surBlocage: (motif: string) => void, h: Historique) =>
+      creerLanceur({ cwd, config, journal, fils: f, surBlocage, historique: h }));
   /** Ce qui n'a été dit qu'une fois au journal (message invalide, redépôt raté) ; vidé au changement d'état. */
   const dejaSignales = new Set<string>();
   const releve = deps.releve ?? uneReleve;
@@ -158,7 +165,6 @@ export function creerServiceVeilleur(deps: DepsService = {}): ServiceVeilleur {
   const maintenant = deps.maintenant ?? Date.now;
   const nouvelId = deps.nouvelId ?? randomUUID;
   const notifier = deps.notifier ?? (() => {});
-  const journal = deps.journal ?? journalParDefaut;
 
   let cwd: string | null = null;
   let enMarche = false;
@@ -266,14 +272,23 @@ export function creerServiceVeilleur(deps: DepsService = {}): ServiceVeilleur {
     }
     if (signal.aborted) return; // arrêté pendant la préparation : aucune relève
 
-    const recevoirPiece: RecevoirPiece = async (fil, nom, contenu) => {
-      const r = await ecrireRecu(projet, fil, nom, contenu);
+    // T-244 : un dossier d'arrivée lisible par demande (`relais-recu/<date>_<objet>/`), choisi à sa première pièce.
+    let arrivee: { id: string; sous: string | { refus: string } } | null = null;
+    const recevoirPiece: RecevoirPiece = async (fil, nom, contenu, m) => {
+      let sous = fil;
+      if (m) {
+        if (arrivee?.id !== m.id) arrivee = { id: m.id, sous: await creerDossierArrivee(projet, nomDossierArrivee(m.corps, maintenant())) };
+        if (typeof arrivee.sous !== "string") return arrivee.sous;
+        sous = arrivee.sous;
+      }
+      const r = await ecrireRecu(projet, sous, nom, contenu);
       return "refus" in r ? r : { chemin: r.relatif };
     };
     const bilan = await releve({
       boite,
-      lancer: fabriqueLanceur(projet, config, journal, fils, signalerBlocage),
+      lancer: fabriqueLanceur(projet, config, journal, fils, signalerBlocage, historique),
       etat,
+      historique,
       journal,
       config: { expediteurs: config.expediteurs, plafonds: config.plafonds },
       nouvelId,
@@ -286,6 +301,7 @@ export function creerServiceVeilleur(deps: DepsService = {}): ServiceVeilleur {
       supprimerSortie: (id) => supprimerSortie(projet, id),
       nettoyerSorties: (repondus) => nettoyerSorties(projet, repondus, 8 * 24 * 3600 * 1000),
       signal,
+      maintenant,
     });
     derniereReleve = new Date(maintenant()).toISOString();
     dernierBilan = bilan;

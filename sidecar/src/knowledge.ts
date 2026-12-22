@@ -36,6 +36,9 @@ import { formatChatSearchResults, sanitizeLimit, searchChatHistory } from "./cha
 import { creerOutilsSessionsDistantes } from "./outilsSessionsDistantes.js";
 import { creerOutilsRelaisVeilleur, exposerOutilsRelais } from "./outilsRelaisVeilleur.js";
 import { creerOutilUsage } from "./outilUsage.js";
+import { listerConnaissances } from "./knowledgeSources.js";
+import { creerOutilVeilleurConfigurer } from "./outilVeilleurConfigurer.js";
+import { creerOutilVeilleurHistorique } from "./outilVeilleurHistorique.js";
 import type { CompteId } from "./compteClaude.js";
 import type { AskUserBridge } from "./askUser.js";
 import * as journal from "./journal.js";
@@ -252,7 +255,8 @@ async function collectSources(cwd: string, pinned: string[]): Promise<SourceFile
   for (const p of pinned) {
     candidates.push(path.resolve(cwdAbs, p));
   }
-  candidates.push(...(await listFilesIn(projectDir(cwdAbs, "connaissances"))));
+  // T-245 : récursif, liens vers des dossiers suivis (knowledgeSources.ts).
+  candidates.push(...(await listerConnaissances(projectDir(cwdAbs, "connaissances"))));
   candidates.push(path.join(cwdAbs, "CLAUDE.md"));
   candidates.push(
     ...(await listFilesIn(path.join(cwdAbs, ".claude", "memory"))).filter((p) => p.endsWith(".md")),
@@ -462,7 +466,9 @@ export { formatSearchResults };
  * - `sessions_distantes_lister` / `session_distante_demander` — toujours
  *   présents (T-178, outilsSessionsDistantes.ts) ;
  * - `lire_usage` — toujours présent (T-202, outilUsage.ts) : consommation de
- *   l'abonnement Claude du compte du tour, lue à la demande de l'agent.
+ *   l'abonnement Claude du compte du tour, lue à la demande de l'agent ;
+ * - `veilleur_historique` — toujours présent (T-232, outilVeilleurHistorique.ts) :
+ *   recherche en lecture seule dans l'historique des demandes du veilleur.
  *
  * `null` en mode faux SDK (tests : le SDK réel ne doit jamais être importé,
  * voir claude.ts::resolveQueryFn) ou si le SDK est indisponible (best effort,
@@ -483,12 +489,17 @@ export function optionsServeurInterne(params: Record<string, unknown>): { relais
  * Noms des outils du serveur `iaction` pour un tour — décision PURE (testée),
  * appliquée telle quelle par `buildKnowledgeMcpServer`.
  */
-export function composerOutilsIaction(c: { sessionsDistantes: boolean; relais: boolean; knowledge: boolean }): string[] {
+export function composerOutilsIaction(c: { sessionsDistantes: boolean; relais: boolean; knowledge: boolean; interactif?: boolean }): string[] {
   return [
     "search_chat",
     "lire_usage",
+    // T-232 : jamais dans un tour du veilleur (même règle que relais_*) — un message
+    // venu d'un autre studio ne doit pas pouvoir se faire rendre les demandes passées.
+    ...(c.relais ? ["veilleur_historique"] : []),
     ...(c.sessionsDistantes ? ["sessions_distantes_lister", "session_distante_demander"] : []),
     ...(c.relais ? ["relais_demander", "relais_reponse"] : []),
+    // T-242 : seulement avec un humain devant l'écran (accord sur les champs sensibles), jamais dans un tour du veilleur.
+    ...(c.relais && c.interactif === true ? ["veilleur_configurer"] : []),
     ...(c.knowledge ? ["search_knowledge"] : []),
   ];
 }
@@ -523,15 +534,19 @@ export async function buildKnowledgeMcpServer(
     );
     // T-227 — la composition est décidée par `composerOutilsIaction` (pure, testée) : un tour du veilleur
     // n'a ni sessions distantes (T-178, sortie vers une autre machine) ni outils `relais_*`.
-    const voulus = new Set(composerOutilsIaction({ sessionsDistantes: options.sessionsDistantes !== false, relais: avecRelais, knowledge: withKnowledge }));
+    const voulus = new Set(composerOutilsIaction({ sessionsDistantes: options.sessionsDistantes !== false, relais: avecRelais, knowledge: withKnowledge, interactif: options.demanderUtilisateur !== undefined }));
     const garder = (outils: unknown[]) => (outils as typeof chatTool[]).filter((t) => voulus.has((t as unknown as { name: string }).name));
     // T-185 — `demanderUtilisateur` (tours interactifs seulement) : fenêtres de question sur branchement et permissions distantes.
     const distants = voulus.has("session_distante_demander") ? garder(creerOutilsSessionsDistantes(sdk, z, { demanderUtilisateur: options.demanderUtilisateur, conversationId: options.conversationId })) : [];
     // T-202 — consommation de l'abonnement, à la demande : rien n'est injecté dans le prompt.
     const usageTool = creerOutilUsage(sdk, z, { compte: options.compte }) as typeof chatTool;
+    const historiqueTool = creerOutilVeilleurHistorique(sdk, z as never) as typeof chatTool;
     const relais = voulus.has("relais_demander") ? garder(creerOutilsRelaisVeilleur(sdk, z as never, { cwd })) : [];
+    if (options.demanderUtilisateur && voulus.has("veilleur_configurer")) {
+      relais.push(creerOutilVeilleurConfigurer(sdk, z, { cwd, demander: options.demanderUtilisateur }) as typeof chatTool);
+    }
     if (!withKnowledge) {
-      return sdk.createSdkMcpServer({ name: "iaction", tools: garder([chatTool, usageTool, ...distants, ...relais]) });
+      return sdk.createSdkMcpServer({ name: "iaction", tools: garder([chatTool, usageTool, historiqueTool, ...distants, ...relais]) });
     }
     const searchTool = sdk.tool(
       "search_knowledge",
@@ -550,7 +565,7 @@ export async function buildKnowledgeMcpServer(
         };
       },
     );
-    return sdk.createSdkMcpServer({ name: "iaction", tools: garder([chatTool, usageTool, ...distants, ...relais, searchTool]) });
+    return sdk.createSdkMcpServer({ name: "iaction", tools: garder([chatTool, usageTool, historiqueTool, ...distants, ...relais, searchTool]) });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // `warn` : l'agent tourne sans les outils de recherche (connaissances, Chat).

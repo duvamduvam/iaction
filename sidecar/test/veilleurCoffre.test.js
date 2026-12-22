@@ -59,7 +59,7 @@ await cas("serveur interne : un tour du veilleur n'a ni relais_* ni sessions dis
   assert(JSON.stringify(outilsVeilleur) === JSON.stringify(["search_chat", "lire_usage", "search_knowledge"]), `reste : ${outilsVeilleur}`);
   const o = optionsServeurInterne({});
   const ordinaires = composerOutilsIaction({ ...o, knowledge: false });
-  assert(ordinaires.includes("relais_demander") && ordinaires.includes("session_distante_demander"), `ordinaire : ${ordinaires}`);
+  assert(ordinaires.includes("relais_demander") && ordinaires.includes("veilleur_historique") && ordinaires.includes("session_distante_demander"), `ordinaire : ${ordinaires}`);
 });
 
 await cas("garde : sans Bash, tout .claude/ et CLAUDE.md protégés dans un tour du veilleur", async () => {

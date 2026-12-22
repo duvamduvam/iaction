@@ -9,18 +9,27 @@
  *   transcript repris, le coût d'UN message est l'écart avec le précédent.
  * Côté qui DEMANDE (`relais_demander`) :
  * - la plus grande profondeur connue du fil (borne du dialogue autonome) ;
- * - le studio à qui le fil a été adressé : seul lui peut y répondre.
+ * - le studio à qui le fil a été adressé : seul lui peut y répondre ;
+ * - la dernière demande déposée et son dernier état connu chez le
+ *   destinataire, fusion de ses accusés de réception (T-241), qui sont
+ *   retirés de la boîte une fois lus.
  *
  * Table SANS prototype (`Object.create(null)`) : un fil `__proto__` (refusé
  * de toute façon par la lecture des messages) ne peut rien polluer. Purge à
  * 8 jours. Écriture atomique ; le cache n'est remplacé qu'après l'écriture.
  * Seul un fichier ABSENT donne une mémoire neuve : illisible, elle lève.
+ *
+ * Ce fichier n'est PAS une archive : la purge à 8 jours est voulue. Pour
+ * retrouver une demande ancienne (texte, réponse, session, dossier de sessions),
+ * voir l'historique `historique.jsonl` (veilleurHistorique.ts, jamais purgé),
+ * consultable par l'outil `veilleur_historique` (T-232).
  */
 
 import { promises as fsp } from "node:fs";
 import path from "node:path";
 
 import { globalConfigRoot } from "./appPaths.js";
+import type { EtatDemande, SuiviDemande } from "./veilleurAccuse.js";
 
 const RETENTION_MS = 8 * 24 * 60 * 60 * 1000;
 
@@ -29,6 +38,7 @@ interface EntreeFil {
   coutCumule?: number;
   profondeur?: number;
   destinataire?: string;
+  suivi?: SuiviDemande;
   /** Dernière mise à jour (ms). */
   le: number;
 }
@@ -46,6 +56,21 @@ export interface MemoireFils {
   memoriserProfondeur(fil: string, profondeur: number): Promise<void>;
   destinataireDe(fil: string): Promise<string | null>;
   memoriserDestinataire(fil: string, destinataire: string): Promise<void>;
+  /** Dernière demande déposée sur le fil et son dernier état connu (T-241). */
+  suiviDe(fil: string): Promise<SuiviDemande | null>;
+  /** Nouvelle demande déposée : elle remplace la précédente, état vide. */
+  memoriserDemande(fil: string, id: string, deposeLe: number): Promise<void>;
+  /** Dernier état connu de la demande `id` ; ignoré si ce n'est plus la dernière du fil. */
+  memoriserEtat(fil: string, id: string, etat: EtatDemande): Promise<void>;
+}
+
+/** Suivi relu de `fils.json` : forme vérifiée, état gardé tel quel s'il est un objet. */
+function lireSuivi(v: unknown): SuiviDemande | null {
+  if (typeof v !== "object" || v === null) return null;
+  const o = v as Record<string, unknown>;
+  if (typeof o.id !== "string" || !o.id || typeof o.deposeLe !== "number" || !Number.isFinite(o.deposeLe)) return null;
+  const etat = typeof o.etat === "object" && o.etat !== null && !Array.isArray(o.etat) ? (o.etat as EtatDemande) : undefined;
+  return { id: o.id, deposeLe: o.deposeLe, ...(etat ? { etat } : {}) };
 }
 
 export function cheminFilsDefaut(): string {
@@ -90,6 +115,8 @@ export function creerMemoireFils(chemin: string = cheminFilsDefaut(), maintenant
           ...(typeof o.profondeur === "number" && Number.isInteger(o.profondeur) && o.profondeur >= 0 ? { profondeur: o.profondeur } : {}),
           ...(typeof o.destinataire === "string" && o.destinataire ? { destinataire: o.destinataire } : {}),
         };
+        const suivi = lireSuivi(o.suivi);
+        if (suivi) t[fil].suivi = suivi;
       }
     }
     cache = t;
@@ -160,6 +187,20 @@ export function creerMemoireFils(chemin: string = cheminFilsDefaut(), maintenant
     async memoriserDestinataire(fil, destinataire) {
       await modifier(fil, (e) => {
         e.destinataire = destinataire;
+      });
+    },
+    async suiviDe(fil) {
+      return (await lire(fil))?.suivi ?? null;
+    },
+    async memoriserDemande(fil, id, deposeLe) {
+      await modifier(fil, (e) => {
+        e.suivi = { id, deposeLe };
+      });
+    },
+    async memoriserEtat(fil, id, etat) {
+      if ((await lire(fil))?.suivi?.id !== id) return;
+      await modifier(fil, (e) => {
+        if (e.suivi?.id === id) e.suivi = { ...e.suivi, etat };
       });
     },
   };

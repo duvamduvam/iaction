@@ -11,6 +11,54 @@ versions selon [SemVer](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### Ajouté
+
+- **Claude Opus 5.6 et Sonnet 5.6** (T-263, T-265) remplacent Opus 5.5 et
+  Sonnet 5.5 dans le sélecteur et dans les réglages par défaut, au même tarif.
+  Une conversation restée sur l'ancien modèle continue avec lui.
+- **Modèle « toujours le dernier »** pour le veilleur du relais et
+  pour le modèle par défaut des Projets, réglé sur Opus (T-265), et
+  nouveaux modèles adoptés en une commande, `npm run modeles:maj`.
+- **L'agent règle le veilleur du relais** (T-242) : modèle, effort, plafonds,
+  cadence, marche/arrêt sur simple demande dans la conversation ; adresse,
+  secret, émetteurs, Bash, agent, proxy et autorité de certification après un
+  clic, avec l'avant/après affiché.
+- **Accusés de réception du veilleur** (T-241) : l'émetteur voit si sa demande
+  a été relevée, à quel rang, si son tour est lancé ou interrompu, et est
+  prévenu quand rien n'a bougé depuis 10 minutes. Un poste resté en 0.9.1
+  n'en reçoit pas.
+- **Le moteur neutre peut poser une question** (T-235) : outil `ask_user`, sur
+  les tours interactifs.
+
+### Corrigé
+
+- **Nouvelle conversation de projet au modèle par défaut** (T-266) : elle
+  reprenait le modèle de la conversation affichée, donc parfois l'ancien.
+- Session neuve sur un relais Remote Control : l'organisation du compte est lue
+  là où le CLI actuel la range (T-218).
+- Fournisseurs : un fournisseur créé avant les profils reçoit le sien au
+  démarrage, et le formulaire n'efface plus sa facturation (T-262).
+- Une fenêtre qui s'ouvre place le curseur dans son champ de saisie (T-260).
+- La notice d'un réveil disparaît quand il est annulé ou modifié (T-226).
+- Changer d'onglet pendant un tour ne mélange plus moteur, modèle et agent
+  entre conversations (T-223).
+- Le veilleur traite les demandes dans leur ordre d'arrivée, et non plus dans
+  l'ordre aléatoire de la liste du relais (T-243).
+- Les fichiers reçus par le veilleur arrivent dans un dossier daté et nommé
+  d'après la demande, retrouvable par `veilleur_historique` (T-244, côté
+  veilleur).
+- Moteur neutre : une coupure du flux en cours d'étape est rejouée deux fois,
+  avec sa cause au journal, au lieu de perdre le tour entier (T-236).
+- Tâches de fond : un libellé court et lisible, gardé d'un tour à l'autre,
+  au lieu de la commande brute (T-239).
+- Fonds merveilles : La Nuit étoilée s'affiche, et les couleurs de
+  l'interface s'accordent enfin à l'œuvre (T-240).
+- Fonds merveilles : des peintures et de l'art généré par IA au lieu de
+  presque que des parcs, avec une case par source dans Apparence (T-252).
+- Connaissances : un lien vers un dossier dans `.iaction/connaissances/` est
+  suivi (T-245).
+- « You've hit your limit » est reconnu comme une limite d'abonnement (T-246).
+
 ## [0.9.1] — 2026-11-24
 
 Depuis la 0.9.0 (2026-11-23) : **le veilleur renvoie des fichiers** avec sa

@@ -26,6 +26,12 @@ import { formatSearchResults, sanitizeTopK, searchKnowledge } from "./knowledge.
 import { recordUsageEvent, type UsageStatus } from "./usageStats.js";
 import { libelleAbandonUtilisateur } from "./claudeFinDeTour.js";
 import { refusOutilNeutre } from "./gardeSecrets.js";
+import { resolveSafePath } from "./cheminsNeutre.js";
+import { TOOLS } from "./neutralOutilsDef.js";
+import { abandonnerQuestions, ajouterOutilQuestion, avecAnnonceQuestion, NOM_ASK_USER, poserQuestion, repondreQuestion, type EtatQuestions } from "./neutralQuestion.js"; // T-235
+import { avecReprise, decrireErreur, type Coupure } from "./neutralReprise.js"; // T-236
+
+export { resolveSafePath };
 
 // --- Utilitaires -----------------------------------------------------------
 
@@ -41,25 +47,8 @@ function summarizeText(text: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Palette d'outils — garde anti-traversée
+// Palette d'outils (garde anti-traversée : cheminsNeutre.ts)
 // ---------------------------------------------------------------------------
-
-/**
- * Résout `rawPath` relativement à `cwd` et vérifie que le résultat reste dans
- * `cwd` (égalité stricte pour "."/racine, ou préfixe `cwd + sep` sinon).
- * Ne lève jamais : renvoie une erreur explicite consommée comme tool_result.
- */
-export function resolveSafePath(
-  cwd: string,
-  rawPath: string,
-): { ok: true; abs: string } | { ok: false; message: string } {
-  const cwdAbs = path.resolve(cwd);
-  const abs = path.resolve(cwdAbs, rawPath);
-  if (abs === cwdAbs || abs.startsWith(cwdAbs + path.sep)) {
-    return { ok: true, abs };
-  }
-  return { ok: false, message: `chemin hors du répertoire de travail: ${rawPath}` };
-}
 
 /** Écriture atomique : fichier temporaire dans le même répertoire, puis rename. Crée les parents. */
 async function atomicWriteFile(absPath: string, content: string): Promise<void> {
@@ -77,11 +66,11 @@ interface ToolExecResult {
 
 const READ_FILE_HARD_CAP = 256 * 1024;
 
-async function toolReadFile(cwd: string, input: unknown): Promise<ToolExecResult> {
+async function toolReadFile(cwd: string, input: unknown, libre = false): Promise<ToolExecResult> {
   if (!isPlainObject(input) || !isNonEmptyString(input.path)) {
     return { isError: true, content: "read_file: paramètre 'path' requis (string)" };
   }
-  const safe = resolveSafePath(cwd, input.path);
+  const safe = resolveSafePath(cwd, input.path, libre);
   if (!safe.ok) {
     return { isError: true, content: safe.message };
   }
@@ -130,9 +119,9 @@ async function toolReadFile(cwd: string, input: unknown): Promise<ToolExecResult
 
 const LIST_DIR_CAP = 500;
 
-async function toolListDir(cwd: string, input: unknown): Promise<ToolExecResult> {
+async function toolListDir(cwd: string, input: unknown, libre = false): Promise<ToolExecResult> {
   const rawPath = isPlainObject(input) && isNonEmptyString(input.path) ? input.path : ".";
-  const safe = resolveSafePath(cwd, rawPath);
+  const safe = resolveSafePath(cwd, rawPath, libre);
   if (!safe.ok) {
     return { isError: true, content: safe.message };
   }
@@ -270,7 +259,7 @@ async function walkAndSearch(
   }
 }
 
-async function toolSearch(cwd: string, input: unknown): Promise<ToolExecResult> {
+async function toolSearch(cwd: string, input: unknown, libre = false): Promise<ToolExecResult> {
   if (!isPlainObject(input) || !isNonEmptyString(input.pattern)) {
     return { isError: true, content: "search: paramètre 'pattern' requis (string)" };
   }
@@ -282,7 +271,7 @@ async function toolSearch(cwd: string, input: unknown): Promise<ToolExecResult> 
     return { isError: true, content: `regex invalide: ${message}` };
   }
   const rawPath = isNonEmptyString(input.path) ? input.path : ".";
-  const safe = resolveSafePath(cwd, rawPath);
+  const safe = resolveSafePath(cwd, rawPath, libre);
   if (!safe.ok) {
     return { isError: true, content: safe.message };
   }
@@ -297,11 +286,11 @@ async function toolSearch(cwd: string, input: unknown): Promise<ToolExecResult> 
   return { isError: false, content: results.join("\n") };
 }
 
-async function toolWriteFile(cwd: string, input: unknown): Promise<ToolExecResult> {
+async function toolWriteFile(cwd: string, input: unknown, libre = false): Promise<ToolExecResult> {
   if (!isPlainObject(input) || !isNonEmptyString(input.path) || typeof input.content !== "string") {
     return { isError: true, content: "write_file: paramètres 'path' (string) et 'content' (string) requis" };
   }
-  const safe = resolveSafePath(cwd, input.path);
+  const safe = resolveSafePath(cwd, input.path, libre);
   if (!safe.ok) {
     return { isError: true, content: safe.message };
   }
@@ -317,7 +306,7 @@ async function toolWriteFile(cwd: string, input: unknown): Promise<ToolExecResul
   };
 }
 
-async function toolEditFile(cwd: string, input: unknown): Promise<ToolExecResult> {
+async function toolEditFile(cwd: string, input: unknown, libre = false): Promise<ToolExecResult> {
   if (
     !isPlainObject(input) ||
     !isNonEmptyString(input.path) ||
@@ -332,7 +321,7 @@ async function toolEditFile(cwd: string, input: unknown): Promise<ToolExecResult
   if (input.old_string.length === 0) {
     return { isError: true, content: "edit_file: old_string ne peut pas être vide" };
   }
-  const safe = resolveSafePath(cwd, input.path);
+  const safe = resolveSafePath(cwd, input.path, libre);
   if (!safe.ok) {
     return { isError: true, content: safe.message };
   }
@@ -526,23 +515,28 @@ export function resolveAllowedTools(declared: unknown): Set<string> | null {
 }
 
 /** Exécution d'un outil, jamais levée : toute exception inattendue devient un tool_result isError. */
-async function safeExecuteTool(toolName: string, toolInput: unknown, cwd: string): Promise<ToolExecResult> {
+async function safeExecuteTool(
+  toolName: string,
+  toolInput: unknown,
+  cwd: string,
+  libre = false,
+): Promise<ToolExecResult> {
   try {
     const refus = refusOutilNeutre(cwd, toolName, toolInput); // T-220 : jamais de .env/.pem/.key écrit par l'agent
     if (refus) return refus;
     switch (toolName) {
       case "read_file":
-        return await toolReadFile(cwd, toolInput);
+        return await toolReadFile(cwd, toolInput, libre);
       case "list_dir":
-        return await toolListDir(cwd, toolInput);
+        return await toolListDir(cwd, toolInput, libre);
       case "search":
-        return await toolSearch(cwd, toolInput);
+        return await toolSearch(cwd, toolInput, libre);
       case "search_knowledge":
         return await toolSearchKnowledge(cwd, toolInput);
       case "write_file":
-        return await toolWriteFile(cwd, toolInput);
+        return await toolWriteFile(cwd, toolInput, libre);
       case "edit_file":
-        return await toolEditFile(cwd, toolInput);
+        return await toolEditFile(cwd, toolInput, libre);
       case "bash":
         return await toolBash(cwd, toolInput);
       default:
@@ -553,134 +547,6 @@ async function safeExecuteTool(toolName: string, toolInput: unknown, cwd: string
     return { isError: true, content: `erreur interne de l'outil ${toolName}: ${message}` };
   }
 }
-
-// ---------------------------------------------------------------------------
-// Déclaration des outils au modèle (OpenAI function-calling)
-// ---------------------------------------------------------------------------
-
-interface ToolDefinition {
-  type: "function";
-  function: {
-    name: string;
-    description: string;
-    parameters: {
-      type: "object";
-      properties: Record<string, unknown>;
-      required: string[];
-    };
-  };
-}
-
-const TOOLS: ToolDefinition[] = [
-  {
-    type: "function",
-    function: {
-      name: "read_file",
-      description: "Lit le contenu texte d'un fichier du projet (cap 256 Ko, refuse les fichiers binaires).",
-      parameters: {
-        type: "object",
-        properties: {
-          path: { type: "string", description: "Chemin relatif au répertoire de travail" },
-          maxBytes: { type: "number", description: "Octets max à lire (défaut et plafond 262144)" },
-        },
-        required: ["path"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "list_dir",
-      description: "Liste les entrées d'un répertoire du projet (cap 500, dossiers d'abord puis alphabétique).",
-      parameters: {
-        type: "object",
-        properties: {
-          path: { type: "string", description: "Chemin relatif, défaut '.'" },
-        },
-        required: [],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "search",
-      description:
-        "Recherche une expression régulière dans les fichiers du projet (cap 100 résultats, ignore .git/node_modules/target/dist).",
-      parameters: {
-        type: "object",
-        properties: {
-          pattern: { type: "string", description: "Expression régulière JS" },
-          path: { type: "string", description: "Dossier de départ, défaut '.'" },
-          maxResults: { type: "number", description: "Plafonné à 100" },
-        },
-        required: ["pattern"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "search_knowledge",
-      description:
-        "Recherche dans les connaissances du projet (index local d'embeddings) : renvoie les passages les plus proches de la requête — args: query, topK?.",
-      parameters: {
-        type: "object",
-        properties: {
-          query: { type: "string", description: "Texte de la recherche" },
-          topK: { type: "number", description: "Nombre de résultats (défaut 5, plafond 20)" },
-        },
-        required: ["query"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "write_file",
-      description: "Écrit (remplace intégralement) le contenu d'un fichier. Écriture atomique.",
-      parameters: {
-        type: "object",
-        properties: {
-          path: { type: "string" },
-          content: { type: "string" },
-        },
-        required: ["path", "content"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "edit_file",
-      description: "Remplace une occurrence EXACTE (chaîne, pas regex) d'un texte par un autre dans un fichier.",
-      parameters: {
-        type: "object",
-        properties: {
-          path: { type: "string" },
-          old_string: { type: "string" },
-          new_string: { type: "string" },
-        },
-        required: ["path", "old_string", "new_string"],
-      },
-    },
-  },
-  {
-    type: "function",
-    function: {
-      name: "bash",
-      description: "Exécute une commande shell (sh -c) dans le répertoire de travail.",
-      parameters: {
-        type: "object",
-        properties: {
-          command: { type: "string" },
-          timeoutMs: { type: "number", description: "Défaut 30000, plafond 300000" },
-        },
-        required: ["command"],
-      },
-    },
-  },
-];
 
 // ---------------------------------------------------------------------------
 // permissionMode — la règle vit dans permissions.ts (étape 11), ré-exportée
@@ -707,6 +573,8 @@ interface RunState {
   pendingPermissions: Map<string, PendingPermission>;
   permCounter: number;
   aborted: boolean;
+  /** T-235 — questions `ask_user` en attente de réponse (tours interactifs). */
+  pendingQuestions: EtatQuestions["pendingQuestions"];
 }
 
 const runs = new Map<string, RunState>();
@@ -716,6 +584,7 @@ function denyAllPending(run: RunState, message: string): void {
     pending.resolve({ allow: false, message });
   }
   run.pendingPermissions.clear();
+  abandonnerQuestions(run); // T-235
 }
 
 function requestPermission(
@@ -772,6 +641,8 @@ interface TurnResult {
   toolCalls: AccumulatedToolCall[];
   finishReason: string | null;
   usage: TurnUsage | null;
+  /** T-236 — le flux a levé : étape rejouable (voir neutralReprise.ts). */
+  coupure?: Coupure;
 }
 
 function extractChatUsage(obj: Record<string, unknown>): TurnUsage | null {
@@ -790,7 +661,17 @@ function extractChatUsage(obj: Record<string, unknown>): TurnUsage | null {
   return { promptTokens, completionTokens, costUsd, cachedTokens };
 }
 
-async function runOneTurn(opts: {
+/** Une étape : une tentative de lecture du flux, rejouée à l'identique si le flux est coupé (T-236). */
+function runOneTurn(opts: Parameters<typeof lireEtape>[0] & { etape: number }): Promise<TurnResult> {
+  return avecReprise(() => lireEtape(opts), {
+    id: opts.id,
+    etape: opts.etape,
+    signal: opts.controller.signal,
+    note: (delta) => opts.emitter.chunk(opts.id, { kind: "text", delta }),
+  });
+}
+
+async function lireEtape(opts: {
   provider: Provider;
   model: string;
   history: unknown[];
@@ -801,13 +682,19 @@ async function runOneTurn(opts: {
   forceUsageInclude: boolean;
   /** T-003 — allowlist résolue (`null` = palette complète) : filtre les outils DÉCLARÉS au modèle. */
   allowedTools: Set<string> | null;
+  /** T-235 — tour interactif (un humain voit les questions) : seul cas où `ask_user` est déclaré. */
+  interactive: boolean;
 }): Promise<TurnResult> {
-  const { provider, model, history, controller, emitter, id, forceUsageInclude, allowedTools } = opts;
+  const { provider, model, history, controller, emitter, id, forceUsageInclude, allowedTools, interactive } = opts;
+  const debutFlux = Date.now();
 
   // Filtrage à la DÉCLARATION : le modèle ne voit pas les outils qu'il n'a pas
   // le droit d'appeler (le refus à l'exécution, plus bas, n'est que le
   // garde-fou — un modèle qui invente un appel ne doit pas passer non plus).
-  const declaredTools = allowedTools ? TOOLS.filter((t) => allowedTools.has(t.function.name)) : TOOLS;
+  const declaredTools = ajouterOutilQuestion(
+    allowedTools ? TOOLS.filter((t) => allowedTools.has(t.function.name)) : TOOLS,
+    interactive,
+  );
 
   const body: Record<string, unknown> = {
     model,
@@ -1000,10 +887,12 @@ async function runOneTurn(opts: {
     if (controller.signal.aborted) {
       return { aborted: true, text: textAcc, toolCalls: [], finishReason, usage };
     }
-    const message = err instanceof Error ? err.message : String(err);
+    // T-236 — message ET cause (« terminated » seul ne dit rien) ; la reprise est dans runOneTurn.
+    const coupure = decrireErreur(err, Date.now() - debutFlux);
     return {
       aborted: false,
-      errorMessage: `erreur réseau: ${message}`,
+      errorMessage: `erreur réseau: ${coupure.message}`,
+      coupure,
       text: textAcc,
       toolCalls: [],
       finishReason,
@@ -1016,8 +905,8 @@ async function runOneTurn(opts: {
 // neutral.start — boucle agentique principale
 // ---------------------------------------------------------------------------
 
-const DEFAULT_MAX_TURNS = 24;
-const MAX_MAX_TURNS = 500;
+// T-234 — pas de plafond d'étapes par défaut : le tour court jusqu'à la réponse
+// finale ou l'arrêt manuel. Seul un agent qui fixe `maxTurns` en impose un.
 
 export async function handleNeutralStart(
   id: string,
@@ -1065,17 +954,20 @@ export async function handleNeutralStart(
   const maxTurnsRaw = params.maxTurns;
   const maxTurns =
     typeof maxTurnsRaw === "number" && Number.isFinite(maxTurnsRaw) && maxTurnsRaw >= 1
-      ? Math.min(Math.floor(maxTurnsRaw), MAX_MAX_TURNS)
-      : DEFAULT_MAX_TURNS;
+      ? Math.floor(maxTurnsRaw)
+      : Number.POSITIVE_INFINITY;
 
   // T-003 — allowlist `tools:` de l'agent (absente = palette complète).
   const allowedTools = resolveAllowedTools(params.tools);
 
   const controller = new AbortController();
-  const run: RunState = { controller, pendingPermissions: new Map(), permCounter: 0, aborted: false };
+  // T-235 — `ask_user` seulement quand un humain est devant l'écran (même drapeau que claude.start).
+  const interactive = params.interactive === true;
+  const run: RunState = { controller, pendingPermissions: new Map(), permCounter: 0, aborted: false, pendingQuestions: new Map() };
   runs.set(id, run);
 
-  const history: Record<string, unknown>[] = messagesParam.map((m) => ({ ...(m as Record<string, unknown>) }));
+  const historyBrut: Record<string, unknown>[] = messagesParam.map((m) => ({ ...(m as Record<string, unknown>) }));
+  const history = interactive ? avecAnnonceQuestion(historyBrut) : historyBrut;
 
   emitter.chunk(id, { kind: "init", sessionId: null, model });
 
@@ -1086,6 +978,10 @@ export async function handleNeutralStart(
 
   let cumulativeInput = 0;
   let cumulativeOutput = 0;
+  // T-234 — occupation réelle de la fenêtre = prompt du DERNIER appel (même
+  // convention que claude.ts). Les cumuls ci-dessus somment toutes les étapes (l'historique est
+  // renvoyé à chaque fois) : bons pour le coût, faux pour la jauge Contexte.
+  let lastContextTokens: number | null = null;
   // R6-A — cumuls de l'usage étendu R0 sur les tours de la boucle : null tant
   // qu'aucun tour n'a rien remonté (même convention que chat.send).
   let cumulativeCostUsd: number | null = null;
@@ -1116,11 +1012,15 @@ export async function handleNeutralStart(
       id,
       forceUsageInclude,
       allowedTools,
+      interactive,
+      etape: turn,
     });
 
     if (turnResult.usage) {
       cumulativeInput += turnResult.usage.promptTokens ?? 0;
       cumulativeOutput += turnResult.usage.completionTokens ?? 0;
+      const occupation = turnResult.usage.promptTokens ?? 0;
+      if (occupation > 0) lastContextTokens = occupation;
       if (turnResult.usage.costUsd !== null) {
         cumulativeCostUsd = (cumulativeCostUsd ?? 0) + turnResult.usage.costUsd;
       }
@@ -1203,6 +1103,11 @@ export async function handleNeutralStart(
       if (!argsOk) {
         isError = true;
         resultContent = `arguments JSON invalides pour l'outil ${toolName}: ${tc.argsText.slice(0, 300)}`;
+      } else if (interactive && toolName === NOM_ASK_USER) {
+        // T-235 — question à l'humain : bloque jusqu'à `neutral.permission`, sans demande de permission.
+        const exec = await poserQuestion(id, run, emitter, toolInput);
+        isError = exec.isError;
+        resultContent = exec.content;
       } else if (!KNOWN_TOOLS.has(toolName)) {
         isError = true;
         resultContent = `outil inconnu: ${toolName}`;
@@ -1218,12 +1123,12 @@ export async function handleNeutralStart(
           isError = true;
           resultContent = decision.message ?? "Refusé par l'utilisateur";
         } else {
-          const exec = await safeExecuteTool(toolName, toolInput, cwd);
+          const exec = await safeExecuteTool(toolName, toolInput, cwd, permissionMode === "bypassPermissions");
           isError = exec.isError;
           resultContent = exec.content;
         }
       } else {
-        const exec = await safeExecuteTool(toolName, toolInput, cwd);
+        const exec = await safeExecuteTool(toolName, toolInput, cwd, permissionMode === "bypassPermissions");
         isError = exec.isError;
         resultContent = exec.content;
       }
@@ -1260,6 +1165,7 @@ export async function handleNeutralStart(
     subtype,
     result: finalResult,
     usage: { inputTokens: cumulativeInput, outputTokens: cumulativeOutput },
+    contextTokens: lastContextTokens,
     totalCostUsd: null,
   });
 }
@@ -1286,6 +1192,11 @@ export function handleNeutralPermission(
   }
 
   const run = runs.get(targetId);
+  // T-235 — réponse à `ask_user` : le message est la RÉPONSE rendue au modèle, pas un motif de refus.
+  if (run && repondreQuestion(run, permissionId, decision, isNonEmptyString(params.message) ? params.message : "")) {
+    emitter.done(id, { applied: true });
+    return;
+  }
   const pending = run?.pendingPermissions.get(permissionId);
   if (!run || !pending) {
     emitter.done(id, { applied: false });

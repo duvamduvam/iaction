@@ -71,6 +71,21 @@ export function secondCompteDispo(comptes: readonly CompteDecrit[] | null): bool
 }
 
 /**
+ * T-251 — interrupteur « compte perso désactivé » : le sidecar ne liste plus `perso`
+ * (`claude.comptes` ne rend que Teams). Liste inconnue (`null`) ou vide : pas de
+ * conclusion, le rendu est celui d'un poste sans interrupteur (un `[]` n'arrive que
+ * si Teams manque aussi : le sidecar refuse alors le tour avec la commande de connexion).
+ */
+export function persoAbsent(comptes: readonly CompteDecrit[] | null): boolean {
+  return comptes !== null && comptes.length > 0 && !comptes.some((c) => c.id === "perso");
+}
+
+/** Plusieurs comptes à choisir : Teams listé ET perso listé (sous l'interrupteur, Teams est seul). */
+export function deuxComptesListes(comptes: readonly CompteDecrit[] | null): boolean {
+  return secondCompteDispo(comptes) && !persoAbsent(comptes);
+}
+
+/**
  * Compte d'une session : choix explicite de la session, sinon défaut du projet,
  * sinon `perso`.
  *
@@ -83,12 +98,15 @@ export function secondCompteDispo(comptes: readonly CompteDecrit[] | null): bool
  *   vaut jamais « aucun compte ». Le compte reste `teams` (provisoire) et
  *   `attente: true` dit à l'envoi d'attendre la réponse (`compteAuDepart`).
  * - Un choix EXPLICITE n'est jamais réécrit ni retardé.
+ * - T-251 : `perso` non listé (interrupteur) : le compte est `teams`, même pour un choix
+ *   explicite `perso` d'une session ancienne. Jamais de repli, jamais d'attente.
  */
 export function resoudreCompteSession(
   explicite: CompteClaude | null | undefined,
   defautProjet: CompteClaude | null | undefined,
   comptes: readonly CompteDecrit[] | null,
 ): { compte: CompteClaude; repli: boolean; attente: boolean } {
+  if (persoAbsent(comptes)) return { compte: "teams", repli: false, attente: false };
   if (explicite) return { compte: explicite, repli: false, attente: false };
   if (defautProjet === "teams") {
     if (comptes === null) return { compte: "teams", repli: false, attente: true };
@@ -121,12 +139,19 @@ export function lireChoixMoteur(valeur: string): { providerId: string | null; co
  * effectif est autre, et un modèle Auto devient le modèle Claude par défaut. Hors
  * ce cas, changer de compte ne change pas le modèle.
  */
-export function autoPropose(compte: CompteClaude): boolean {
-  return compte === "perso";
+export function autoPropose(compte: CompteClaude, comptes: readonly CompteDecrit[] | null = null): boolean {
+  // T-251 : sous l'interrupteur, Auto est servi par Teams côté sidecar : il reste proposé.
+  return compte === "perso" || persoAbsent(comptes);
 }
 
-export function modeleCompatibleCompte(model: string, compte: CompteClaude, idAuto: string, modeleClaudeDefaut: string): string {
-  return model === idAuto && !autoPropose(compte) ? modeleClaudeDefaut : model;
+export function modeleCompatibleCompte(
+  model: string,
+  compte: CompteClaude,
+  idAuto: string,
+  modeleClaudeDefaut: string,
+  comptes: readonly CompteDecrit[] | null = null,
+): string {
+  return model === idAuto && !autoPropose(compte, comptes) ? modeleClaudeDefaut : model;
 }
 
 /** Pose (ou retire) le choix de compte d'UNE session d'un chat ; les autres restent intactes. */
@@ -144,6 +169,8 @@ export function avecCompteChat<S extends { id: string; compte?: CompteClaude }>(
 
 /** Comptes à sonder : `perso` toujours, `teams` s'il est listé ET connecté (un compte déconnecté échouerait à chaque battement). */
 export function comptesASonder(comptes: readonly CompteDecrit[] | null): CompteClaude[] {
+  // T-251 : sous l'interrupteur, le sidecar redirige perso vers Teams : on ne sonde que Teams, et seulement s'il est connecté.
+  if (persoAbsent(comptes)) return comptes?.some((c) => c.id === "teams" && c.connecte) ? ["teams"] : [];
   return comptes?.some((c) => c.id === "teams" && c.connecte) ? ["perso", "teams"] : ["perso"];
 }
 
@@ -164,6 +191,11 @@ export function optionsMoteurClaude(
   valeurPerso: string,
   compteActif: CompteClaude = "perso",
 ): OptionMoteurClaude[] {
+  // T-251 : perso non listé (interrupteur) : « Claude Teams » seul.
+  if (persoAbsent(comptes)) {
+    const t = comptes?.find((c) => c.id === "teams");
+    return [{ value: VALEUR_MOTEUR_TEAMS, label: `Claude Teams${!t ? " (indisponible)" : t.connecte ? "" : " (déconnecté)"}` }];
+  }
   // Un compte Teams déjà choisi reste affiché même si ses identifiants ont disparu depuis.
   if (!secondCompteDispo(comptes) && compteActif !== "teams") return [{ value: valeurPerso, label: LIBELLE_CLAUDE_UNIQUE }];
   const teams = comptes?.find((c) => c.id === "teams");

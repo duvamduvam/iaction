@@ -11,6 +11,10 @@
  *   tout contenu portant un secret connu ou de forme reconnaissable ;
  * - réception dans `relais-recu/[<sous-dossier>/]`, sans écrasement, secrets
  *   et clés refusés, fichiers de consignes renommés `<nom>.recu`.
+ *
+ * Point d'arrivée du veilleur (T-244) : un dossier par demande,
+ * `relais-recu/<AAAA-MM-JJ>_<objet>/`, objet ASSAINI (il vient de l'émetteur),
+ * jamais réutilisé (`-2`, `-3`… si le nom est pris).
  */
 
 import { createHash } from "node:crypto";
@@ -173,6 +177,62 @@ export async function cibleLibre(dossier: string, nom: string): Promise<string> 
       return candidat;
     }
   }
+}
+
+/** Longueur maximale de l'objet dans un nom de dossier d'arrivée. */
+export const OBJET_DOSSIER_MAX = 40;
+
+/**
+ * Objet d'une demande en nom de dossier : 1re ligne non vide (marques de titre
+ * ou de liste ôtées), ascii, minuscules, tirets, 40 caractères au plus. Rien
+ * d'utilisable : `sans-objet`.
+ */
+export function objetAssaini(texte: string): string {
+  const ligne = texte.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0) ?? "";
+  const ascii = ligne
+    .replace(/^[#>*\-\s]+/, "")
+    .toLowerCase()
+    .replace(/œ/g, "oe")
+    .replace(/æ/g, "ae")
+    .replace(/ß/g, "ss")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  const tirets = ascii.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return tirets.slice(0, OBJET_DOSSIER_MAX).replace(/-+$/, "") || "sans-objet";
+}
+
+/** Date locale `AAAA-MM-JJ`. */
+export function dateLocale(instant: number): string {
+  const d = new Date(instant);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Nom voulu du dossier d'arrivée d'une demande : `<AAAA-MM-JJ>_<objet>`. */
+export function nomDossierArrivee(corps: string, instant: number): string {
+  return `${dateLocale(instant)}_${objetAssaini(corps)}`;
+}
+
+/**
+ * Crée le dossier d'arrivée d'une demande sous `relais-recu/` : `voulu`, ou
+ * `voulu-2`, `voulu-3`… s'il existe déjà (jamais un dossier déjà là). Rend le
+ * nom retenu (segment sous `relais-recu/`), ou un refus (lien hors du projet).
+ */
+export async function creerDossierArrivee(racineDonnee: string, voulu: string): Promise<string | { refus: string }> {
+  if (!segmentSur(voulu)) return { refus: `refusé : ${JSON.stringify(voulu)} n'est pas un nom de dossier sûr` };
+  const base = await dossierReception(racineDonnee);
+  if (typeof base !== "string") return base;
+  for (let i = 1; i <= 1000; i++) {
+    const nom = i === 1 ? voulu : `${voulu}-${i}`;
+    try {
+      await fsp.mkdir(path.join(base, nom));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw e;
+    }
+    const verifie = await dossierReception(racineDonnee, nom);
+    return typeof verifie === "string" ? nom : verifie;
+  }
+  return { refus: `refusé : plus de 1000 dossiers ${JSON.stringify(voulu)} dans ${DOSSIER_RECU}/` };
 }
 
 /** Fichier reçu et écrit : chemin relatif à la racine, taille, empreinte. */

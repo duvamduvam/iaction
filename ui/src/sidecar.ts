@@ -327,7 +327,7 @@ export interface ChatOptions {
   maxTokens?: number;
 }
 
-import { toRouteDebord, isRouteTier, toRouteTarget, parseCompactionDemandee, parseModelChange, parseReveilDemande, type ReveilDemandeData, type ModelChangeData } from "./protocole";
+import { toRouteDebord, isRouteTier, toRouteTarget, parseCompactionDemandee, parseFermetureDemandee, parseModelChange, parseReveilDemande, type ReveilDemandeData, type ModelChangeData } from "./protocole";
 
 export {
   parseChatDone,
@@ -722,12 +722,7 @@ export interface ClaudeStartCallbacks {
    * jamais la liste que T-092 a retirée du fil. Sans lui, un `Agent` peut
    * occuper le tour 38 min sans rien qui le distingue d'un blocage.
    */
-  onSousAgentBattement?: (
-    toolUseId: string,
-    outils: number,
-    dernierOutil: string | null,
-    instant: number,
-  ) => void;
+  onSousAgentBattement?: (toolUseId: string, outils: number, dernierOutil: string | null, instant: number) => void;
   /** Tour du modèle terminé mais le sidecar attend les rapports de `count` tâche(s) de fond. */
   onBackgroundWait?: (count: number, descriptions: string[]) => void;
   /** T-155 — plafond d'attente des tâches de fond expiré : `count` tâche(s) abandonnée(s) après `plafondMs`. */
@@ -738,6 +733,7 @@ export interface ClaudeStartCallbacks {
   onModelChange?: (changement: ModelChangeData) => void;
   /** T-216 — l'agent a programmé le compactage (outil `compacter`) : « /compact » à mettre en file, rien n'est encore compacté. */
   onCompactionDemandee?: (raison: string) => void;
+  onFermetureDemandee?: (raison: string) => void; // T-231 — outil `fermer_conversation` : l'onglet se ferme quand le tour a rendu la main
   onReveilDemande?: (demande: ReveilDemandeData) => void; // T-219 — outil `programmer_reveil` : rien n'est armé, la page le fait
   /** Coffre de secrets — serveurs MCP écartés faute de secret (`coffreVerrouille` : cause connue). */
   onMcpEcartes?: (serveurs: string[], coffreVerrouille: boolean) => void;
@@ -804,6 +800,7 @@ const CLAUDE_CHUNK_HANDLERS: Record<string, ClaudeChunkHandler> = {
     if (changement) callbacks.onModelChange?.(changement);
   },
   compaction_demandee: (data, callbacks) => callbacks.onCompactionDemandee?.(parseCompactionDemandee(data).raison),
+  fermeture_demandee: (data, callbacks) => callbacks.onFermetureDemandee?.(parseFermetureDemandee(data).raison),
   reveil_demande: (data, callbacks) => callbacks.onReveilDemande?.(parseReveilDemande(data)),
   push_perdu: (data, callbacks) => callbacks.onPushPerdu?.(str(data, "contenu"), data.avaitPieces === true),
 };
@@ -955,6 +952,8 @@ export interface NeutralStartParams {
   maxTurns?: number;
   /** T-003 — allowlist d'outils de l'agent (`null`/absent = palette complète). */
   tools?: string[] | null;
+  /** T-235 — un humain peut répondre en direct : arme l'outil `ask_user` (page Projets seulement). */
+  interactive?: boolean;
   /** Métadonnées de supervision (voir docs/protocol.md § S1) — omis si absent. */
   meta?: RequestMeta;
 }
@@ -1005,6 +1004,7 @@ export function neutralStart(params: NeutralStartParams, callbacks: NeutralStart
       permissionMode: params.permissionMode ?? "default",
       maxTurns: params.maxTurns ?? null,
       ...(params.tools ? { tools: params.tools } : {}),
+      ...(params.interactive === true ? { interactive: true } : {}),
       ...(params.meta ? { meta: params.meta } : {}),
     },
     {

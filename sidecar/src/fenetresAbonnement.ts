@@ -18,7 +18,7 @@ import { errMessage, isNonEmptyString, isPlainObject } from "./base.js";
 import type { EngineEmitter } from "./engine.js";
 import * as journal from "./journal.js";
 import { enqueueWrite, globalConfigRoot, readJsonlTailWithInfo, readJsonlTolerant, TAIL_READ_BYTES } from "./jsonlStore.js";
-import { COMPTE_PAR_DEFAUT, compteDemande, compteDeLigne, type CompteId } from "./compteClaude.js";
+import { COMPTE_PAR_DEFAUT, compteDemande, compteParDefautEffectif, compteDeLigne, type CompteId } from "./compteClaude.js";
 import path from "node:path";
 
 /** Relecture élargie quand le bloc de fin ne porte aucune ligne du compte demandé. */
@@ -110,7 +110,7 @@ export function reinitialiserCadenceInstantanes(): void {
 
 export function recordClaudeWindowsSnapshot(
   windows: Record<string, unknown>,
-  compte: CompteId = COMPTE_PAR_DEFAUT,
+  compte: CompteId = compteParDefautEffectif(),
 ): void {
   try {
     const maintenant = Date.now();
@@ -162,7 +162,7 @@ function windowUtilization(value: unknown): number | null {
  * qui se trouve derrière elle. Si la fin du fichier n'en porte aucune, la
  * lecture s'élargit une fois avant de conclure à « pas de relevé ».
  */
-export async function readLatestClaudeWindows(compte: CompteId = COMPTE_PAR_DEFAUT): Promise<{
+export async function readLatestClaudeWindows(compte: CompteId = compteParDefautEffectif()): Promise<{
   ts: string | null;
   fiveHourPct: number | null;
   sevenDayPct: number | null;
@@ -240,7 +240,7 @@ export interface FenetreReleve {
  * reste inchangée. Même lecture par la fin, même élargissement unique.
  * `null` si aucun relevé du compte ; une erreur de lecture se propage.
  */
-export async function readLatestClaudeReleve(compte: CompteId = COMPTE_PAR_DEFAUT): Promise<{
+export async function readLatestClaudeReleve(compte: CompteId = compteParDefautEffectif()): Promise<{
   ts: string | null;
   windows: Record<string, FenetreReleve>;
 } | null> {

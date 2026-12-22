@@ -14,10 +14,12 @@
  * StrictMode (montage/démontage/remontage en dev).
  */
 import { useEffect, useRef, useState } from "react";
+import { logInfo } from "./journal";
 import {
   DEFAULT_PROVIDERS,
   deleteProviderKey,
   pushProviders,
+  completerProfilsUneFois,
   readProviders,
   setProviderKey,
   writeProviders,
@@ -102,6 +104,9 @@ export function useProviders(): UseProvidersResult {
             list = DEFAULT_PROVIDERS;
             await writeProviders(list);
           }
+          const profils = await completerProfilsUneFois(list);
+          list = profils.providers;
+          if (profils.completes.length > 0) logInfo("ui", "profil connu appliqué aux fournisseurs", { fields: { ids: profils.completes.join(", ") } });
 
           // La config est la source de vérité : on l'affiche tout de suite,
           // même si le sidecar n'est pas encore joignable.

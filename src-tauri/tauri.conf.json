@@ -20,7 +20,35 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": {
+          "allow": [
+            "$HOME/**/*.png",
+            "$HOME/**/*.PNG",
+            "$HOME/**/*.jpg",
+            "$HOME/**/*.JPG",
+            "$HOME/**/*.jpeg",
+            "$HOME/**/*.JPEG",
+            "$HOME/**/*.gif",
+            "$HOME/**/*.webp",
+            "$HOME/**/*.svg",
+            "$HOME/**/*.bmp",
+            "$TEMP/**/*.png",
+            "$TEMP/**/*.PNG",
+            "$TEMP/**/*.jpg",
+            "$TEMP/**/*.JPG",
+            "$TEMP/**/*.jpeg",
+            "$TEMP/**/*.JPEG",
+            "$TEMP/**/*.gif",
+            "$TEMP/**/*.webp",
+            "$TEMP/**/*.svg",
+            "$TEMP/**/*.bmp"
+          ],
+          "requireLiteralLeadingDot": false
+        }
+      }
     }
   },
   "bundle": {

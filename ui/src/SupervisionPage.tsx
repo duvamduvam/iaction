@@ -40,7 +40,7 @@ import {
   type UsageRoutage,
   type UsageStats,
 } from "./usageStatsClient";
-import { secondCompteDispo, useComptesClaude, type CompteClaude } from "./comptesClaude";
+import { deuxComptesListes, useComptesClaude, type CompteClaude } from "./comptesClaude";
 import { SelecteurCompte } from "./SupervisionCompte";
 import { compteEffectif, libelleDebord } from "./compteSupervision";
 import { useRovingFocus } from "./useRovingFocus";
@@ -669,7 +669,7 @@ export function SupervisionPage() {
         </p>
       </div>
 
-      {secondCompteDispo(comptes) && <SelecteurCompte compte={compte} comptes={comptes} onChange={setCompteChoisi} />}
+      {deuxComptesListes(comptes) && <SelecteurCompte compte={compte} comptes={comptes} onChange={setCompteChoisi} />}
 
       <PeriodSelector
         bucket={bucket}

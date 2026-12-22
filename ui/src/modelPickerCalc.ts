@@ -75,10 +75,59 @@ export function rangEditeur(editeur: string): number {
   return RANGS.get(editeur) ?? Infinity;
 }
 
-/** `anthropic/claude-sonnet-5` → `anthropic`. `""` si l'id ne nomme pas d'éditeur. */
+/*
+ * Familles reconnaissables à un id SANS préfixe d'éditeur (`claude-opus-5`).
+ *
+ * Swiftask sert ses modèles sous des slugs nus : sans cette table, ses ~110
+ * modèles de conversation tombaient tous dans « Sans éditeur », et trouver un
+ * Claude imposait de taper dans la recherche. Les noms rendus sont ceux
+ * d'OpenRouter, pour que `RANG_EDITEURS` s'applique tel quel.
+ *
+ * Une famille n'est reconnue que suivie d'un tiret, d'un point, d'un chiffre
+ * ou de la fin : `o3` est OpenAI, `orca` ne l'est pas. Ce qui n'est dans
+ * aucune famille reste sans éditeur — ne rien inventer, comme pour l'ordre.
+ */
+const FAMILLES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^claude/, "anthropic"],
+  [/^(gpt|o\d)/, "openai"],
+  [/^(gemini|gemma)/, "google"],
+  [/^deepseek/, "deepseek"],
+  [/^qwen/, "qwen"],
+  [/^kimi/, "moonshotai"],
+  [/^grok/, "x-ai"],
+  [/^glm/, "z-ai"],
+  [/^(mistral|magistral|voxtral|codestral|devstral)/, "mistralai"],
+];
+
+/*
+ * Préfixes d'HÉBERGEUR (`bedrock-claude-sonnet-4-6`, `scaleway-glm-5.3`,
+ * `mistral-deepseek-v4.1-flash`) : l'éditeur est celui du modèle hébergé. Si
+ * le reste ne nomme aucune famille, l'id est relu en entier — `mistral-large-4`
+ * reste un Mistral.
+ */
+const HEBERGEURS = /^(bedrock|vertex|azure|scaleway|mistral)-/;
+
+function familleDe(slug: string): string {
+  for (const [motif, editeur] of FAMILLES) {
+    const m = motif.exec(slug);
+    if (m && /^([-.\d]|$)/.test(slug.slice(m[0].length))) return editeur;
+  }
+  return "";
+}
+
+/**
+ * `anthropic/claude-sonnet-5` → `anthropic`. Sans barre, l'éditeur est déduit
+ * de la famille du slug (`claude-opus-5` → `anthropic`) ; `""` si rien ne le
+ * nomme. L'id lui-même n'est jamais modifié : c'est lui qui part au fournisseur.
+ */
 export function editeurDe(id: string): string {
   const barre = id.indexOf("/");
-  if (barre <= 0) return "";
+  if (barre === 0) return "";
+  if (barre < 0) {
+    const slug = id.toLowerCase();
+    const heberge = HEBERGEURS.exec(slug);
+    return (heberge && familleDe(slug.slice(heberge[0].length))) || familleDe(slug);
+  }
   // Certains catalogues préfixent l'éditeur (`~google/…`) : bruit d'affichage,
   // jamais retiré de l'id lui-même — c'est l'id qui part au fournisseur.
   return id.slice(0, barre).replace(/^[~@]/, "");

@@ -48,6 +48,11 @@
  * génération de plus — Fable coûte désormais 2× Opus 5.5, et non plus 2,5×.
  * Arrivé dans le CLI embarqué avec l'agent SDK 0.3.322, signalé par
  * veille-modeles (T-212).
+ * `claude-opus-5-5` est sorti le 2026-12-22, remplacé par `claude-opus-5-6` :
+ * même tarif ($4/$20), même fenêtre, une génération de plus. Arrivé dans le CLI
+ * embarqué avec l'agent SDK 0.3.354, signalé par veille-modeles (T-263).
+ * `claude-sonnet-5-5` est sorti le 2026-12-22, remplacé par `claude-sonnet-5-6`
+ * (npm run modeles:maj).
  *
  * AVANT d'ajouter un id ici : vérifier qu'il existe dans le binaire que le
  * sidecar lance vraiment, et qui n'est PAS le `claude` installé sur la machine
@@ -89,16 +94,16 @@ export const MODELES_ABONNEMENT_CLAUDE: ModeleAbonnement[] = [
     note: "Le plus capable — raisonnement long, travail agentique",
   },
   {
-    id: "claude-opus-5-5",
+    id: "claude-opus-5-6",
     contexte: 1_000_000,
     efforts: NIVEAUX_EFFORT,
     note: "Opus courant — niveau Fable sur la plupart des tâches, 2× moins cher",
   },
   {
-    id: "claude-sonnet-5-5",
+    id: "claude-sonnet-5-6",
     contexte: 1_000_000,
     efforts: NIVEAUX_EFFORT,
-    note: "Sonnet courant — même tarif que Sonnet 5, plus rapide et plus sobre en tokens",
+    note: "Sonnet courant — moitié prix d'Opus, pour l'exécution d'un travail déjà cadré",
   },
   {
     id: "claude-haiku-5-5",
@@ -107,6 +112,16 @@ export const MODELES_ABONNEMENT_CLAUDE: ModeleAbonnement[] = [
     note: "Le plus rapide et le plus économique — raisonne, contrairement à Haiku 4.5",
   },
 ];
+
+/**
+ * T-265 — choix « toujours le dernier » par famille : la valeur enregistrée est
+ * le nom de famille (`opus`), traduit au moment du tour (`modeleCourant`,
+ * sidecar/src/changerModele.ts). Le réglage suit donc les mises à jour.
+ */
+export const FAMILLES_COURANTES: { valeur: string; libelle: string }[] = MODELES_ABONNEMENT_CLAUDE.map(({ id }) => {
+  const famille = id.split("-")[1];
+  return { valeur: famille, libelle: `${famille[0].toUpperCase()}${famille.slice(1)} — toujours le dernier (${id})` };
+});
 
 /** Ids seuls — pour les consommateurs qui n'ont que faire des libellés. */
 export const IDS_ABONNEMENT_CLAUDE: string[] = MODELES_ABONNEMENT_CLAUDE.map((m) => m.id);
@@ -119,6 +134,8 @@ export const IDS_ABONNEMENT_CLAUDE: string[] = MODELES_ABONNEMENT_CLAUDE.map((m)
  * défaut sans rien dire. Un modèle qui n'est plus servi du tout s'en retire.
  */
 export const MODELES_HERITES_CLAUDE: ReadonlyArray<{ id: string; efforts: EffortLevel[] }> = [
+  { id: "claude-sonnet-5-5", efforts: NIVEAUX_EFFORT }, // sorti le 2026-12-22
+  { id: "claude-opus-5-5", efforts: NIVEAUX_EFFORT }, // sorti le 2026-12-22 (T-263)
   { id: "claude-fable-5-1", efforts: NIVEAUX_EFFORT }, // sorti le 2026-11-11 (T-212)
   { id: "claude-fable-5", efforts: NIVEAUX_EFFORT },
   { id: "claude-opus-5", efforts: NIVEAUX_EFFORT }, // sorti le 2026-09-26 (T-143)

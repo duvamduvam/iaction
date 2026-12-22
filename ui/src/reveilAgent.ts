@@ -90,5 +90,5 @@ export function avecReveilDemande<R extends RuntimeAvecReveil>(
   const { reveil } = resultat;
   const quand = [...reveil.heures, ...(reveil.surResetQuota ? ["réouverture du quota"] : [])].join(", ");
   const label = `Réveil armé par l'agent — ${quand} (annulable dans ⏰)`;
-  return { runtime: { ...r, reveils: [...r.reveils, reveil], reveilNotice: { label, at } }, reveil, refus: null };
+  return { runtime: { ...r, reveils: [...r.reveils, reveil], reveilNotice: { label, at, reveilId: reveil.id } }, reveil, refus: null };
 }

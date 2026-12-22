@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { creerDepot } from "./useConversationRuntime";
-import { battreReveils, libelleEvenementReveil, type RuntimeAvecReveil } from "./reveilRuntime";
+import { gererReveils, battreReveils, libelleEvenementReveil, type RuntimeAvecReveil } from "./reveilRuntime";
 import type { Reveil } from "./reveil";
 
 interface FakeRuntime extends RuntimeAvecReveil {
@@ -160,5 +160,32 @@ describe("libelleEvenementReveil", () => {
     expect(libelleEvenementReveil({ convId: "c1", reveilId: "r1", type: "abandon", nombrePrompts: 1, echeance })).toMatch(
       /abandonné/,
     );
+  });
+});
+
+describe("gererReveils — notice d'armement (T-226)", () => {
+  const notice = { label: "Réveil armé par l'agent — 23:35", at: "2026-11-19T20:00:00Z", reveilId: "r1" };
+  const armer = () => {
+    const depot = creerDepot(vierge, () => {});
+    depot.poser("c1", { ...vierge(), reveils: [reveil({ id: "r1" }), reveil({ id: "r2" })], reveilNotice: notice });
+    return { depot, gestes: gererReveils(depot, "c1", () => {}) };
+  };
+
+  it("supprimer le réveil annoncé efface sa notice", () => {
+    const { depot, gestes } = armer();
+    gestes.supprimer("r1");
+    expect(depot.lire("c1").reveilNotice).toBeNull();
+  });
+
+  it("le modifier l'efface aussi : elle annoncerait l'ancienne heure", () => {
+    const { depot, gestes } = armer();
+    gestes.enregistrer(reveil({ id: "r1", heures: ["04:00"] }));
+    expect(depot.lire("c1").reveilNotice).toBeNull();
+  });
+
+  it("supprimer un AUTRE réveil la laisse en place", () => {
+    const { depot, gestes } = armer();
+    gestes.supprimer("r2");
+    expect(depot.lire("c1").reveilNotice).toEqual(notice);
   });
 });

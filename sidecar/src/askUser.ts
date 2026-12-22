@@ -31,6 +31,7 @@
 import * as journal from "./journal.js";
 import { CHANGER_MODELE_TOOL_NAME, creerOutilChangerModele, type PontChangerModele, type SdkTool } from "./changerModele.js";
 import { COMPACTER_TOOL_NAME, creerOutilCompacter, type PontCompacter } from "./compacterOutil.js";
+import { creerOutilFermerConversation, FERMER_CONVERSATION_TOOL_NAME, type PontFermerConversation } from "./fermerConversationOutil.js";
 import { creerOutilReveil, REVEIL_TOOL_NAME, type PontReveil } from "./reveilOutil.js";
 import { creerOutilSecretsLister, SECRETS_LISTER_TOOL_NAME } from "./outilSecrets.js";
 import { ASK_USER_TOOL_NAME } from "./paletteTour.js";
@@ -46,7 +47,7 @@ export interface AskUserAnswer {
 /** Pont fourni par claude.ts : pose la question à l'UI et attend la réponse. */
 export type AskUserBridge = (questions: unknown) => Promise<AskUserAnswer>;
 
-const TOOL_DESCRIPTION = [
+export const TOOL_DESCRIPTION = [
   "Pose une ou plusieurs questions à l'utilisateur et ATTEND sa réponse :",
   "l'app affiche un formulaire à choix cliquables et ton tour reprend avec la",
   "réponse comme résultat de l'outil.",
@@ -142,6 +143,8 @@ export interface OutilsStudio {
   changerModele: PontChangerModele | null;
   /** T-216 — pont de `compacter` — `null` : chat pur ou tour headless (le verrou du modèle ne le retire pas). */
   compacter: PontCompacter | null;
+  /** T-231 — pont de `fermer_conversation` — `null` : chat pur ou tour headless (le verrou du modèle ne le retire pas). */
+  fermerConversation: PontFermerConversation | null;
   /** T-219 — pont de `programmer_reveil` — `null` : chat pur ou tour headless (le verrou du modèle ne le retire pas). */
   reveil: PontReveil | null;
   /** T-220 — `secrets_lister` : tout tour projet (absent ou `false` en chat pur). */
@@ -155,6 +158,7 @@ export interface ServeurStudio {
   ask: boolean;
   changerModele: boolean;
   compacter: boolean;
+  fermerConversation: boolean;
   reveil: boolean;
   secrets?: boolean;
 }
@@ -166,12 +170,14 @@ export interface ServeurStudio {
  * - `changer_modele` (T-207) — décision de David : SANS validation, le
  *   bandeau « Annuler » de l'UI informe après coup.
  * - `compacter` (T-216) — même patron : l'avis « Annuler » de la bulle.
+ * - `fermer_conversation` (T-231) — pas de modale : c'est l'utilisateur qui le
+ *   demande, et fermer un onglet ne détruit rien (la conversation reste dans Sessions).
  * - `programmer_reveil` (T-219) — même patron : le réveil armé est visible et
  *   annulable dans ⏰.
  */
 export function outilStudioSansValidation(toolName: string): boolean {
   // `secrets_lister` (T-220) : ne lit que des noms, rien à valider.
-  return toolName === ASK_USER_TOOL_NAME || toolName === CHANGER_MODELE_TOOL_NAME || toolName === COMPACTER_TOOL_NAME || toolName === REVEIL_TOOL_NAME || toolName === SECRETS_LISTER_TOOL_NAME;
+  return toolName === ASK_USER_TOOL_NAME || toolName === CHANGER_MODELE_TOOL_NAME || toolName === COMPACTER_TOOL_NAME || toolName === FERMER_CONVERSATION_TOOL_NAME || toolName === REVEIL_TOOL_NAME || toolName === SECRETS_LISTER_TOOL_NAME;
 }
 
 /**
@@ -191,7 +197,7 @@ export function outilStudioSansValidation(toolName: string): boolean {
  * par le vrai sidecar. `ask_user` n'y figure jamais.
  */
 export async function buildStudioMcpServer(outils: OutilsStudio): Promise<ServeurStudio | null> {
-  if (outils.ask === null && outils.changerModele === null && outils.compacter === null && outils.reveil === null && outils.secrets !== true) return null;
+  if (outils.ask === null && outils.changerModele === null && outils.compacter === null && outils.fermerConversation === null && outils.reveil === null && outils.secrets !== true) return null;
   const faux = process.env.IACTION_FAKE_CLAUDE === "1";
   if (faux && process.env.IACTION_FAKE_CLAUDE_STUDIO !== "1") return null;
   try {
@@ -206,6 +212,7 @@ export async function buildStudioMcpServer(outils: OutilsStudio): Promise<Serveu
       };
       if (outils.changerModele) creerOutilChangerModele(sdkFactice, z, outils.changerModele);
       if (outils.compacter) creerOutilCompacter(sdkFactice, z, outils.compacter);
+      if (outils.fermerConversation) creerOutilFermerConversation(sdkFactice, z, outils.fermerConversation);
       if (outils.reveil) creerOutilReveil(sdkFactice, z, outils.reveil);
       if (outils.secrets) creerOutilSecretsLister(sdkFactice, z);
       return {
@@ -213,6 +220,7 @@ export async function buildStudioMcpServer(outils: OutilsStudio): Promise<Serveu
         ask: false,
         changerModele: outils.changerModele !== null,
         compacter: outils.compacter !== null,
+        fermerConversation: outils.fermerConversation !== null,
         reveil: outils.reveil !== null,
         secrets: outils.secrets === true,
       };
@@ -222,6 +230,7 @@ export async function buildStudioMcpServer(outils: OutilsStudio): Promise<Serveu
       ...(outils.ask ? [creerOutilAskUser(sdk, z, outils.ask)] : []),
       ...(outils.changerModele ? [creerOutilChangerModele(sdk, z, outils.changerModele)] : []),
       ...(outils.compacter ? [creerOutilCompacter(sdk, z, outils.compacter)] : []),
+      ...(outils.fermerConversation ? [creerOutilFermerConversation(sdk, z, outils.fermerConversation)] : []),
       ...(outils.reveil ? [creerOutilReveil(sdk, z, outils.reveil)] : []),
       ...(outils.secrets ? [creerOutilSecretsLister(sdk, z)] : []),
     ];
@@ -236,6 +245,7 @@ export async function buildStudioMcpServer(outils: OutilsStudio): Promise<Serveu
       ask: outils.ask !== null,
       changerModele: outils.changerModele !== null,
       compacter: outils.compacter !== null,
+      fermerConversation: outils.fermerConversation !== null,
       reveil: outils.reveil !== null,
       secrets: outils.secrets === true,
     };
