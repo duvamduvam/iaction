@@ -3,6 +3,7 @@ import "./App.css";
 import { AgentPage, type AgentPageHandle } from "./AgentPage";
 import type { ChatPageHandle } from "./ChatPage";
 import { CommandPalette } from "./CommandPalette";
+import { FondMerveille } from "./FondMerveille";
 // Les cinq autres pages n'arrivent qu'à leur première visite, et ne repartent
 // jamais ensuite — voir pagesParesseuses.tsx (T-029).
 import { ChatPage, OrchestrationPage, ProvidersPage, SlotPage, SupervisionPage, SystemPage } from "./pagesParesseuses";
@@ -490,6 +491,7 @@ function App() {
 
   return (
     <div className="app-shell">
+      <FondMerveille page={page} />
       <Header page={page} onSelectPage={setPage} onOpenTerminal={handleOpenTerminal} orchestrationAlert={tacheAlert} />
       <SidecarMortBanner />
       <BandeauCoquilleMuette />

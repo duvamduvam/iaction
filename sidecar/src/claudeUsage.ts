@@ -18,7 +18,7 @@
 import os from "node:os";
 import { isPlainObject } from "./base.js";
 import { memeReset, recordClaudeWindowsSnapshot } from "./fenetresAbonnement.js";
-import { COMPTE_PAR_DEFAUT, compteDemande, resoudreCompte, type CompteId } from "./compteClaude.js";
+import { compteParDefautEffectif, compteDemande, resoudreCompte, type CompteId } from "./compteClaude.js";
 import type { EngineEmitter } from "./engine.js";
 import type { ClaudeQuery, ClaudeQueryFn } from "./claude.js";
 import { parseRefusSaturation, type RefusSaturation } from "./claudeSaturation.js";
@@ -80,8 +80,8 @@ export function appliquerPlancher(
 export function creerDepotUsage(): DepotUsageClaude {
   const releves = new Map<CompteId, ClaudeUsageSnapshot>();
   return {
-    lire: (compte = COMPTE_PAR_DEFAUT) => releves.get(compte) ?? null,
-    ecrire: (snapshot, compte = COMPTE_PAR_DEFAUT) => {
+    lire: (compte = compteParDefautEffectif()) => releves.get(compte) ?? null,
+    ecrire: (snapshot, compte = compteParDefautEffectif()) => {
       releves.set(compte, appliquerPlancher(releves.get(compte) ?? null, snapshot));
     },
   };

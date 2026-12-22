@@ -1,0 +1,15 @@
+{
+  "quoi": "chunk fermeture_demandee (T-231) : l'agent demande la fermeture de l'onglet de sa conversation (outil mcp__studio__fermer_conversation). Rien n'est fermé dans le tour : l'UI note la demande et ferme l'onglet quand le tour a rendu la main et que sa file est vide ; la conversation reste dans Sessions.",
+  "parseur": "parseFermetureDemandee",
+  "evenement": {
+    "id": "temoin-fermeture-1",
+    "event": "chunk",
+    "data": {
+      "kind": "fermeture_demandee",
+      "raison": "L'utilisateur a demandé de fermer la conversation"
+    }
+  },
+  "attendu": {
+    "raison": "L'utilisateur a demandé de fermer la conversation"
+  }
+}

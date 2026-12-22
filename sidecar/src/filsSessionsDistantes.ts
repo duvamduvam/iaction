@@ -96,17 +96,29 @@ export function normaliserFil(brut: unknown): string {
 // Organisation + POST
 // ---------------------------------------------------------------------------
 
-/** `organizationUuid` du fichier d'identifiants de Claude Code. Jamais citer le jeton. */
-export function lireOrganisation(env: EnvJeton = envJetonCourant()): string {
-  const fichier = cheminJeton(env);
-  let brut: unknown;
+/** Le `.claude.json` du compte : dans `$CLAUDE_CONFIG_DIR`, sinon à la racine du dossier personnel. */
+function cheminCompte(env: EnvJeton): string {
+  return path.join(isNonEmptyString(env.configDir) ? env.configDir : env.home, ".claude.json");
+}
+
+function lireObjetJson(fichier: string): Record<string, unknown> | null {
   try {
-    brut = JSON.parse(readFileSync(fichier, "utf8"));
+    return enObjet(JSON.parse(readFileSync(fichier, "utf8")));
   } catch {
-    throw new ErreurSessionDistante(`Identifiants Claude illisibles (${fichier}) : connectez Claude Code à claude.ai (/login).`);
+    return null; // absent ou illisible : l'appelant essaie l'autre emplacement, puis lève.
   }
-  const org = texteOuNull(enObjet(brut)?.organizationUuid);
-  if (!org) throw new ErreurSessionDistante(`Aucun « organizationUuid » dans ${fichier} : reconnectez Claude Code à claude.ai (/login).`);
+}
+
+/**
+ * Organisation du compte Claude. T-218 : le CLI actuel la range dans
+ * `.claude.json` (`oauthAccount.organizationUuid`) ; les anciens l'écrivaient à
+ * la racine de `.credentials.json`, gardé en repli. Jamais citer le jeton.
+ */
+export function lireOrganisation(env: EnvJeton = envJetonCourant()): string {
+  const compte = cheminCompte(env);
+  const jeton = cheminJeton(env);
+  const org = texteOuNull(enObjet(lireObjetJson(compte)?.oauthAccount)?.organizationUuid) ?? texteOuNull(lireObjetJson(jeton)?.organizationUuid);
+  if (!org) throw new ErreurSessionDistante(`Aucun « organizationUuid » dans ${compte} ni dans ${jeton} : reconnectez Claude Code à claude.ai (/login).`);
   return org;
 }
 

@@ -13,7 +13,7 @@
  */
 
 import { errMessage } from "./base.js";
-import { COMPTE_PAR_DEFAUT, libelleCompte, type CompteId } from "./compteClaude.js";
+import { compteParDefautEffectif, libelleCompte, type CompteId } from "./compteClaude.js";
 import { readLatestClaudeReleve, type FenetreReleve } from "./fenetresAbonnement.js";
 import * as journal from "./journal.js";
 
@@ -79,7 +79,7 @@ export function formaterUsage(releve: ReleveUsage | null, compte: CompteId, main
 
 /** Lecture + formatage ; une erreur de lecture est journalisée et rendue en `erreur`. */
 export async function lireUsagePourAgent(
-  compte: CompteId = COMPTE_PAR_DEFAUT,
+  compte: CompteId = compteParDefautEffectif(),
   lire: (c: CompteId) => Promise<ReleveUsage | null> = readLatestClaudeReleve,
   maintenant: number = Date.now(),
 ): Promise<ResultatUsage> {
@@ -109,7 +109,7 @@ export function creerOutilUsage(
     "Lire la consommation de l'abonnement Claude (fenêtres 5 h / 7 j) — à appeler avant une tâche longue ou pour respecter un seuil donné par l'utilisateur. Sans args ; rend les pourcentages, l'heure de reprise et l'âge du relevé",
     {} as never,
     (async () => {
-      const r = await lireUsagePourAgent(deps.compte ?? COMPTE_PAR_DEFAUT, deps.lire);
+      const r = await lireUsagePourAgent(deps.compte ?? compteParDefautEffectif(), deps.lire);
       return { content: [{ type: "text" as const, text: r.texte }], ...(r.erreur ? { isError: true } : {}) };
     }) as never,
   );

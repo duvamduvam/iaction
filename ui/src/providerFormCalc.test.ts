@@ -53,6 +53,15 @@ describe("construireFournisseur", () => {
     });
   });
 
+  it("T-262 — les traits sans champ à l'écran survivent à un enregistrement", () => {
+    const config = construireFournisseur({
+      ...saisieMinimale,
+      catalogShape: "slugs",
+      traitsOrigine: { catalogShape: "openai", billing: "paid", coutRemonte: false, creditsPath: "credits" },
+    });
+    expect(config.traits).toEqual({ catalogShape: "slugs", billing: "paid", coutRemonte: false, creditsPath: "credits" });
+  });
+
   it("réglages activés : propriétés présentes à true", () => {
     const config = construireFournisseur({ ...saisieMinimale, priceSort: true, usageAccounting: true });
     expect(config.priceSort).toBe(true);

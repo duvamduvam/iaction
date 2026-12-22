@@ -1347,7 +1347,7 @@ async function main() {
     assert(
       doneRrMin2.data.tier === "complexe" &&
         doneRrMin2.data.score === 7 &&
-        JSON.stringify(doneRrMin2.data.target) === JSON.stringify({ engine: "claude", model: "claude-opus-5-5" }) &&
+        JSON.stringify(doneRrMin2.data.target) === JSON.stringify({ engine: "claude", model: "claude-opus-5-6" }) &&
         !doneRrMin2.data.reasons.some((r) => r.includes("plancher de session")),
       `router.route rr-min2 : tier complexe sans raison plancher attendu, reçu ${JSON.stringify(doneRrMin2.data)}`,
     );
@@ -1402,7 +1402,7 @@ async function main() {
       `router.route rr-llm : tier "complexe"/method "llm" attendus, reçu ${JSON.stringify(doneRrLlm.data)}`,
     );
     assert(
-      JSON.stringify(doneRrLlm.data.target) === JSON.stringify({ engine: "claude", model: "claude-opus-5-5" }),
+      JSON.stringify(doneRrLlm.data.target) === JSON.stringify({ engine: "claude", model: "claude-opus-5-6" }),
       `router.route rr-llm : cible du tier complexe attendue, reçu ${JSON.stringify(doneRrLlm.data.target)}`,
     );
     assert(
@@ -1506,7 +1506,7 @@ async function main() {
       const doneRrProj2 = await waitFor((e) => e.id === "rr-proj2" && e.event === "done", 3000, "router.route rr-proj2");
       assert(
         doneRrProj2.data.tier === "simple" &&
-          JSON.stringify(doneRrProj2.data.target) === JSON.stringify({ engine: "claude", model: "claude-sonnet-5-5" }),
+          JSON.stringify(doneRrProj2.data.target) === JSON.stringify({ engine: "claude", model: "claude-sonnet-5-6" }),
         `router.route rr-proj2 : fusion partielle attendue (tier simple global), reçu ${JSON.stringify(doneRrProj2.data)}`,
       );
 
@@ -1845,10 +1845,9 @@ async function main() {
       `texte reconstitué n1 incorrect: "${textChunksN1.map((c) => c.data.delta).join("")}"`,
     );
     assert(doneN1.data.result === "Bonjour le monde", `n1 result incorrect: ${JSON.stringify(doneN1.data.result)}`);
-    assert(
-      doneN1.data.usage && doneN1.data.usage.inputTokens === 7 && doneN1.data.usage.outputTokens === 3,
-      `n1 usage incorrect: ${JSON.stringify(doneN1.data.usage)}`,
-    );
+    assert(doneN1.data.usage?.inputTokens === 7 && doneN1.data.usage.outputTokens === 3, `n1 usage incorrect: ${JSON.stringify(doneN1.data.usage)}`);
+    // T-234 — jauge Contexte : prompt du dernier appel, pas le cumul de la boucle.
+    assert(doneN1.data.contextTokens === 7, `n1 contextTokens attendu 7, reçu ${JSON.stringify(doneN1.data.contextTokens)}`);
 
     // 2. tool_call read_file sur un vrai fichier -> tool_use puis tool_result isError:false,
     // puis un second tour mock qui fait écho au contenu reçu -> done success.
@@ -2098,6 +2097,7 @@ async function main() {
     assert(editAmbiguousAfter === "dup dup", "n5-ambiguous: le fichier ne doit pas être modifié");
 
     // 6. path traversal -> tool_result isError:true explicite mentionnant le hors-cwd, boucle continue.
+    // Hors mode Autonome seulement : en bypassPermissions, la garde est levée (T-234).
     send({
       id: "n6",
       method: "neutral.start",
@@ -2105,7 +2105,7 @@ async function main() {
         providerId: "neutral",
         model: "model-x",
         cwd: tmpDir,
-        permissionMode: "bypassPermissions",
+        permissionMode: "acceptEdits",
         messages: [
           {
             role: "user",

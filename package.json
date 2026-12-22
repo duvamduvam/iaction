@@ -20,12 +20,14 @@
     "lint": "eslint .",
     "ui:test": "npm run test -w ui",
     "ui:typecheck": "npm run typecheck -w ui",
-    "verif": "node scripts/session-en-cours.mjs && npm run session:test && npm run lint && npm run cliquet:test && npm run cliquet && npm run casse:test && npm run casse && npm run bundle:test && npm run bundledev:test && npm run budget:test && npm run routage:test && npm run routage && npm run veille:test && npm run audit:test && npm run audit && npm run tickets:test && npm run version:test && npm run version:verifier && npm run ui:typecheck && npm run test -w ui && npm run sidecar:test && cargo test --quiet --manifest-path src-tauri/Cargo.toml",
+    "verif": "node scripts/session-en-cours.mjs && npm run session:test && npm run lint && npm run cliquet:test && npm run cliquet && npm run casse:test && npm run casse && npm run bundle:test && npm run bundledev:test && npm run budget:test && npm run routage:test && npm run routage && npm run veille:test && npm run modeles:test && npm run audit:test && npm run audit && npm run tickets:test && npm run version:test && npm run version:verifier && npm run ui:typecheck && npm run test -w ui && npm run sidecar:test && cargo test --quiet --manifest-path src-tauri/Cargo.toml",
     "cliquet": "node scripts/cliquet-taille.mjs",
     "casse": "node scripts/collisions-casse.mjs",
     "routage": "node scripts/routage-defauts.mjs",
     "routage:test": "node scripts/routage-defauts.test.mjs",
     "veille-modeles": "node scripts/veille-modeles.mjs",
+    "modeles:maj": "node scripts/maj-modeles.mjs",
+    "modeles:test": "node scripts/maj-modeles.test.mjs",
     "veille:test": "node scripts/veille-modeles.test.mjs",
     "casse:test": "node scripts/collisions-casse.test.mjs",
     "bundle:test": "node scripts/preparer-bundle.test.mjs",
@@ -42,7 +44,8 @@
     "version:poser": "node scripts/versionner.mjs",
     "tickets:miroir": "node scripts/refleter-tickets.mjs",
     "publier": "bash scripts/publier-instantane.sh",
-    "session:test": "node scripts/session-en-cours.test.mjs"
+    "session:test": "node scripts/session-en-cours.test.mjs",
+    "fonds:verifier": "node scripts/verifier-fonds-depart.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",

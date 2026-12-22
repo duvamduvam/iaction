@@ -33,7 +33,7 @@ export interface PontCompacter {
 
 /** Ce que le modèle lit après l'appel. */
 export const REPONSE_COMPACTER =
-  "Compactage programmé : il partira dès la fin de ce tour. Termine ton tour normalement (résumé court de l'état si utile).";
+  "Compactage programmé : il partira dès la fin de ce tour, donc APRÈS le rapport de toute tâche de fond ou agent encore en cours. Ne lance plus rien en arrière-plan. Termine ton tour normalement (résumé court de l'état si utile).";
 
 /** Cœur de l'outil, testable sans SDK : émet, journalise, répond. */
 export function executerCompacter(args: { raison: string }, pont: PontCompacter): string {
@@ -50,7 +50,8 @@ const DESCRIPTION = [
   "Appelle-le quand le contexte devient lourd (jauge élevée), à une transition",
   "naturelle du travail, ou quand l'utilisateur le demande — au lieu de lui",
   "demander de taper /compact. Pas plus d'une fois par tour.",
-  "Après l'appel, termine ton tour normalement.",
+  "Une tâche de fond ou un agent en cours retarde le compactage jusqu'à son rapport :",
+  "n'en lance pas dans ce tour. Après l'appel, termine ton tour normalement.",
 ].join(" ");
 
 /** Sous-ensemble de zod/v4 utilisé pour le schéma d'entrée. */

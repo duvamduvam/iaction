@@ -40,6 +40,7 @@ import {
   type SummarizerSetting,
 } from "./routerAdmin";
 import { ModeleDefautProjets } from "./ModeleDefautProjets";
+import { ApparenceFonds } from "./ApparenceFonds";
 import { IDS_ABONNEMENT_CLAUDE } from "./modelesAbonnementClaude";
 import {
   modelsDetail,
@@ -2569,7 +2570,7 @@ function VoiceSection({
  * son état local (formulaire en cours d'édition, catalogue de modèles déjà
  * chargé…) au fil des changements d'onglet.
  */
-type ConfigTabId = "projects" | "providers" | "models" | "voice" | "apps" | "reseau" | "shortcuts";
+type ConfigTabId = "projects" | "providers" | "models" | "voice" | "apps" | "reseau" | "apparence" | "shortcuts";
 
 const CONFIG_TABS: { id: ConfigTabId; label: string }[] = [
   { id: "projects", label: "Projets" },
@@ -2578,6 +2579,7 @@ const CONFIG_TABS: { id: ConfigTabId; label: string }[] = [
   { id: "voice", label: "Voix" },
   { id: "apps", label: "Applications" },
   { id: "reseau", label: "Réseau" },
+  { id: "apparence", label: "Apparence" },
   { id: "shortcuts", label: "Clavier" },
 ];
 
@@ -2756,6 +2758,10 @@ export function ProvidersPage({
 
       <div className={configPanelClass(configTab === "reseau")}>
         <ReseauSection active={configTab === "reseau"} />
+      </div>
+
+      <div className={configPanelClass(configTab === "apparence")}>
+        <ApparenceFonds />
       </div>
 
       <div className={configPanelClass(configTab === "shortcuts")}>

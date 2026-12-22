@@ -61,26 +61,26 @@ await lancer(
   async () => {
     const q = fauxQuery();
     const p = pont(q);
-    const r = await executerChangerModele({ modele: "claude-opus-5-5", effort: "medium", raison: "travail courant" }, p);
+    const r = await executerChangerModele({ modele: "claude-opus-5-6", effort: "medium", raison: "travail courant" }, p);
     assert(!r.erreur, `pas d'erreur attendue : ${r.texte}`);
     assert(
-      JSON.stringify(q.appels) === JSON.stringify([["setModel", "claude-opus-5-5"], ["applyFlagSettings", { effortLevel: "medium" }]]),
+      JSON.stringify(q.appels) === JSON.stringify([["setModel", "claude-opus-5-6"], ["applyFlagSettings", { effortLevel: "medium" }]]),
       `appels faux query : ${JSON.stringify(q.appels)}`,
     );
     assert(p.emis.length === 1, "un événement de changement attendu");
     assert(
       JSON.stringify(p.emis[0]) ===
-        JSON.stringify({ from: "claude-fable-5-1", to: "claude-opus-5-5", effortFrom: "high", effortTo: "medium", raison: "travail courant" }),
+        JSON.stringify({ from: "claude-fable-5-1", to: "claude-opus-5-6", effortFrom: "high", effortTo: "medium", raison: "travail courant" }),
       `événement : ${JSON.stringify(p.emis[0])}`,
     );
-    assert(r.texte.includes("claude-fable-5-1") && r.texte.includes("claude-opus-5-5") && r.texte.includes("medium"), r.texte);
+    assert(r.texte.includes("claude-fable-5-1") && r.texte.includes("claude-opus-5-6") && r.texte.includes("medium"), r.texte);
     console.log("OK: setModel + applyFlagSettings appelés avec les bonnes valeurs, événement émis");
   },
   async () => {
     const q = fauxQuery();
     const p = pont(q);
-    await executerChangerModele({ modele: "claude-sonnet-5-5", raison: "exécution" }, p);
-    assert(JSON.stringify(q.appels) === JSON.stringify([["setModel", "claude-sonnet-5-5"]]), `effort omis ⇒ pas d'applyFlagSettings : ${JSON.stringify(q.appels)}`);
+    await executerChangerModele({ modele: "claude-sonnet-5-6", raison: "exécution" }, p);
+    assert(JSON.stringify(q.appels) === JSON.stringify([["setModel", "claude-sonnet-5-6"]]), `effort omis ⇒ pas d'applyFlagSettings : ${JSON.stringify(q.appels)}`);
     assert(p.emis[0].effortFrom === "high" && p.emis[0].effortTo === "high", "effort omis ⇒ inchangé dans l'événement");
     console.log("OK: effort omis — seul setModel part, l'effort reste");
   },
@@ -93,8 +93,8 @@ await lancer(
     const r2 = await executerChangerModele({ modele: "claude-fable-5-1", raison: "même modèle, effort omis" }, p);
     assert(/déjà en place/i.test(r2.texte) && q.appels.length === 0, "modèle identique, effort omis ⇒ rien");
     // Suffixe de fenêtre rapporté par le SDK : même modèle.
-    const p3 = pont(fauxQuery(), { model: "claude-opus-5-5[1m]", effort: null });
-    const r3 = await executerChangerModele({ modele: "claude-opus-5-5", raison: "x" }, p3);
+    const p3 = pont(fauxQuery(), { model: "claude-opus-5-6[1m]", effort: null });
+    const r3 = await executerChangerModele({ modele: "claude-opus-5-6", raison: "x" }, p3);
     assert(/déjà en place/i.test(r3.texte) && p3.emis.length === 0, "suffixe [1m] ignoré à la comparaison");
     console.log("OK: modèle identique — « déjà en place », aucun appel");
   },
@@ -118,10 +118,10 @@ await lancer(
     // setModel passe, applyFlagSettings échoue : le modèle d'avant est remis.
     const q = fauxQuery({ echec: "applyFlagSettings" });
     const p = pont(q);
-    const r = await executerChangerModele({ modele: "claude-opus-5-5", effort: "low", raison: "x" }, p);
+    const r = await executerChangerModele({ modele: "claude-opus-5-6", effort: "low", raison: "x" }, p);
     assert(r.erreur === true && p.emis.length === 0, "échec d'effort ⇒ erreur, pas d'événement");
     assert(
-      JSON.stringify(q.appels.map((a) => a[0] === "setModel" ? a[1] : a[0])) === JSON.stringify(["claude-opus-5-5", "applyFlagSettings", "claude-fable-5-1"]),
+      JSON.stringify(q.appels.map((a) => a[0] === "setModel" ? a[1] : a[0])) === JSON.stringify(["claude-opus-5-6", "applyFlagSettings", "claude-fable-5-1"]),
       `le modèle d'avant doit être remis : ${JSON.stringify(q.appels)}`,
     );
     console.log("OK: échec d'effort — retour arrière du modèle, pas de demi-changement");
@@ -129,7 +129,7 @@ await lancer(
   async () => {
     let erreur = null;
     try {
-      await appliquerSurQuery({}, { model: null, effort: null }, "claude-opus-5-5", undefined);
+      await appliquerSurQuery({}, { model: null, effort: null }, "claude-opus-5-6", undefined);
     } catch (err) {
       erreur = err.message;
     }
@@ -147,18 +147,18 @@ await lancer(
     assert(CHANGER_MODELE_TOOL_NAME === "mcp__studio__changer_modele", CHANGER_MODELE_TOOL_NAME);
     assert(/Fable/.test(capte.description) && /plus d'une fois par demande/.test(capte.description), "description en français attendue");
     const schema = z.object(capte.schema);
-    assert(schema.safeParse({ modele: "claude-opus-5-5", raison: "r" }).success, "entrée minimale valide");
+    assert(schema.safeParse({ modele: "claude-opus-5-6", raison: "r" }).success, "entrée minimale valide");
     assert(!schema.safeParse({ modele: "gpt-9", raison: "r" }).success, "modèle hors liste refusé");
-    assert(!schema.safeParse({ modele: "claude-opus-5-5" }).success, "raison obligatoire");
-    assert(!schema.safeParse({ modele: "claude-opus-5-5", raison: "r", effort: "extreme" }).success, "effort inconnu refusé");
+    assert(!schema.safeParse({ modele: "claude-opus-5-6" }).success, "raison obligatoire");
+    assert(!schema.safeParse({ modele: "claude-opus-5-6", raison: "r", effort: "extreme" }).success, "effort inconnu refusé");
     assert(schema.safeParse({ modele: "claude-haiku-5-5", raison: "r", effort: "xhigh" }).success, "xhigh accepté");
     assert(MODELES_CHANGEABLES.length === 4, "quatre modèles de l'abonnement");
-    const res = await capte.gestionnaire({ modele: "claude-opus-5-5", raison: "r" });
+    const res = await capte.gestionnaire({ modele: "claude-opus-5-6", raison: "r" });
     assert(res.content[0].type === "text" && res.isError === undefined, JSON.stringify(res));
     const q2 = fauxQuery({ echec: "setModel" });
     capte = null;
     creerOutilChangerModele(sdk, z, pont(q2));
-    const res2 = await capte.gestionnaire({ modele: "claude-opus-5-5", raison: "r" });
+    const res2 = await capte.gestionnaire({ modele: "claude-opus-5-6", raison: "r" });
     assert(res2.isError === true, "échec ⇒ isError: true");
     console.log("OK: fabrique d'outil — schéma, description, isError");
   },
@@ -237,14 +237,14 @@ await lancer(
   async () => {
     await avecSidecar(async (ctx) => {
       const { chunks, rapport } = await tour(ctx, "t-ok", {
-        appels: [{ modele: "claude-opus-5-5", effort: "medium", raison: "travail courant" }],
+        appels: [{ modele: "claude-opus-5-6", effort: "medium", raison: "travail courant" }],
       });
       const changements = chunks.filter((c) => c.kind === "model_change");
       assert(changements.length === 1, `un chunk model_change attendu : ${JSON.stringify(chunks)}`);
-      assert(changements[0].from === "claude-fable-5-1" && changements[0].to === "claude-opus-5-5", JSON.stringify(changements[0]));
+      assert(changements[0].from === "claude-fable-5-1" && changements[0].to === "claude-opus-5-6", JSON.stringify(changements[0]));
       assert(changements[0].effortFrom === "high" && changements[0].effortTo === "medium", JSON.stringify(changements[0]));
       assert(
-        JSON.stringify(rapport.recus) === JSON.stringify([["setModel", "claude-opus-5-5"], ["applyFlagSettings", { effortLevel: "medium" }]]),
+        JSON.stringify(rapport.recus) === JSON.stringify([["setModel", "claude-opus-5-6"], ["applyFlagSettings", { effortLevel: "medium" }]]),
         `le moteur doit avoir reçu setModel puis applyFlagSettings : ${JSON.stringify(rapport.recus)}`,
       );
       assert(!rapport.resultats[0].isError, JSON.stringify(rapport.resultats));
@@ -256,8 +256,8 @@ await lancer(
       // Deux appels : le second revient au modèle courant ⇒ « déjà en place ».
       const { chunks, rapport } = await tour(ctx, "t-deux", {
         appels: [
-          { modele: "claude-opus-5-5", raison: "a" },
-          { modele: "claude-opus-5-5", raison: "b" },
+          { modele: "claude-opus-5-6", raison: "a" },
+          { modele: "claude-opus-5-6", raison: "b" },
         ],
       });
       assert(chunks.filter((c) => c.kind === "model_change").length === 1, "le second appel (identique) n'émet rien");
@@ -278,13 +278,13 @@ await lancer(
   },
   async () => {
     await avecSidecar(async (ctx) => {
-      const verrouille = await tour(ctx, "t-verrou", { appels: [{ modele: "claude-opus-5-5", raison: "x" }] }, { modeleVerrouille: true });
+      const verrouille = await tour(ctx, "t-verrou", { appels: [{ modele: "claude-opus-5-6", raison: "x" }] }, { modeleVerrouille: true });
       // T-216 : `compacter` reste exposé sous verrou — seul `changer_modele` doit manquer.
       assert(!verrouille.rapport.outils.includes("changer_modele") && verrouille.rapport.resultats[0].absent === true, "modeleVerrouille ⇒ outil absent");
       assert(verrouille.chunks.every((c) => c.kind !== "model_change"), "modeleVerrouille ⇒ aucun changement");
-      const pur = await tour(ctx, "t-pur", { appels: [{ modele: "claude-opus-5-5", raison: "x" }] }, { chatOnly: true });
+      const pur = await tour(ctx, "t-pur", { appels: [{ modele: "claude-opus-5-6", raison: "x" }] }, { chatOnly: true });
       assert(pur.rapport.hasStudio === false && pur.rapport.resultats[0].absent === true, "chatOnly ⇒ outil absent");
-      const headless = await tour(ctx, "t-headless", { appels: [{ modele: "claude-opus-5-5", raison: "x" }] }, { interactive: false });
+      const headless = await tour(ctx, "t-headless", { appels: [{ modele: "claude-opus-5-6", raison: "x" }] }, { interactive: false });
       assert(headless.rapport.resultats[0].absent === true, "tour headless ⇒ outil absent (écart assumé, voir claude.ts)");
       const normal = await tour(ctx, "t-normal", { appels: [] });
       assert(normal.rapport.outils.includes("changer_modele"), "tour interactif ordinaire ⇒ outil exposé");
@@ -299,7 +299,7 @@ await lancer(
         ctx.send({
           id: "t-vivant",
           method: "claude.start",
-          params: { cwd, prompt: JSON.stringify({ appels: [], attente: true }), model: "claude-opus-5-5", effort: "medium", interactive: true },
+          params: { cwd, prompt: JSON.stringify({ appels: [], attente: true }), model: "claude-opus-5-6", effort: "medium", interactive: true },
         });
         await ctx.waitFor((e) => e.id === "t-vivant" && e.event === "chunk" && e.data.kind === "init", "init");
         ctx.send({ id: "sm-1", method: "claude.setModel", params: { targetId: "t-vivant", model: "claude-fable-5-1", effort: null } });

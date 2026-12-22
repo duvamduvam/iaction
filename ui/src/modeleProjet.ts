@@ -32,6 +32,7 @@ import type { DebordNotice } from "./debordNotice";
 import { toReveils, toReveilsHistorique, withReveilsDefault, type Reveil, type ReveilHistorise } from "./reveil";
 import type { RouteTarget, RouteTier } from "./sidecar";
 import type { CompteClaude } from "./comptesClaude";
+import type { NoticeReveil } from "./reveilRuntime";
 
 export interface EngineConfig {
   providerId: string | null;
@@ -69,9 +70,13 @@ export function avecCompteMoteur(sessions: ProjectSession[], id: string, compte:
   });
 }
 
-/** Moteur d'une session NEUVE : repart du défaut de son projet, sans hériter du compte choisi pour la précédente. */
-export function moteurNouvelleSession(providerId: string | null, model: string): EngineConfig {
-  return { providerId, model };
+/**
+ * Moteur d'une session NEUVE : repart du défaut de son projet, sans hériter du compte choisi pour la précédente.
+ * T-266 — ni de son modèle sur l'abonnement Claude : c'est le réglage « Modèle par défaut (Projets) » qui vaut.
+ * Un moteur neutre garde son modèle : le réglage ne désigne que des modèles Claude.
+ */
+export function moteurNouvelleSession(providerId: string | null, model: string, modeleDefaut: string): EngineConfig {
+  return { providerId, model: providerId === null ? modeleDefaut : model };
 }
 
 /** Référence (nom + portée) vers un agent déclaré — voir orchestrationClient.ts. `null` = mode manuel. */
@@ -719,7 +724,9 @@ export interface ConvRuntime {
    * abandonné), éphémère, jamais persisté — même registre que `debordNotice` :
    * une ligne discrète, pas une bulle (docs/spec-reveil.md §6).
    */
-  reveilNotice: { label: string; at: string } | null;
+  reveilNotice: NoticeReveil | null;
+  /** T-231 — raison de la fermeture demandée par l'agent (outil `fermer_conversation`) ; éphémère, jamais persisté. */
+  fermetureDemandee: string | null;
 }
 
 export function freshRuntime(
@@ -747,5 +754,6 @@ export function freshRuntime(
     reveils,
     reveilsHistorique,
     reveilNotice: null,
+    fermetureDemandee: null,
   };
 }

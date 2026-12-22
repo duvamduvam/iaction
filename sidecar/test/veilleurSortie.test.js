@@ -199,8 +199,10 @@ await cas("pièce renvoyée : déposée avant le message, lisible côté maison,
     { fil: "f1" },
     { cwd: maison, lireConfig: async () => ({ config: { ...config, actif: false, expediteurs: ["poste"], url: "https://relay.example.net", jetonSecret: "j" } }), secrets: async () => ({ j: "JETON-0123456789" }), etatCoffre: () => "ouvert", client: () => boiteMaison, fils, scelle: () => true },
   );
-  assert(!r.erreur && r.texte.includes(path.join("relais-recu", "f1", "rapport.txt")), r.texte);
-  assert((await fsp.readFile(path.join(maison, "relais-recu", "f1", "rapport.txt"), "utf8")) === "résultat du poste", "contenu intact côté maison");
+  // T-244 : côté maison, dossier daté nommé d'après le début de la réponse.
+  const ou = /relais-recu[\\/](\d{4}-\d{2}-\d{2}_[^\\/\s]+)[\\/]rapport\.txt/.exec(r.texte);
+  assert(!r.erreur && ou, r.texte);
+  assert((await fsp.readFile(path.join(maison, "relais-recu", ou[1], "rapport.txt"), "utf8")) === "résultat du poste", "contenu intact côté maison");
 });
 
 await cas("secret dans une pièce : refusée et dite dans le corps, sans citer la valeur", async () => {

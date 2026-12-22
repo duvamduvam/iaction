@@ -47,6 +47,8 @@ export function ProviderForm({
   const [bodyExtrasText, setBodyExtrasText] = useState(
     initial?.traits?.bodyExtras ? JSON.stringify(initial.traits.bodyExtras, null, 2) : "",
   );
+  // T-262 — traits sans champ à l'écran (facturation, jauge de solde) : gardés, jamais effacés.
+  const [traitsOrigine, setTraitsOrigine] = useState(initial?.traits);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -63,6 +65,7 @@ export function ProviderForm({
     }
     setBaseUrl(profil.baseUrl);
     setNeedsKey(profil.needsKey);
+    setTraitsOrigine(profil.traits);
     setCatalogUrl(profil.traits?.catalogUrl ?? "");
     setCatalogShape(profil.traits?.catalogShape ?? "");
     setUsageTrustworthy(profil.traits?.usageTrustworthy !== false);
@@ -92,6 +95,7 @@ export function ProviderForm({
           catalogShape,
           usageTrustworthy,
           bodyExtrasText,
+          traitsOrigine,
         }),
       );
     } catch (err) {

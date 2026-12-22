@@ -11,7 +11,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import { readConfig, writeConfig } from "./appConfig";
-import { nettoyerTraits, type ProviderTraits } from "./providerTraits";
+import { completerTraitsConnus, nettoyerTraits, type ProviderTraits } from "./providerTraits";
 import { providersSet, type ProviderPayload } from "./sidecar";
 
 export interface ProviderConfig {
@@ -93,6 +93,14 @@ export async function readProviders(): Promise<ProviderConfig[]> {
   const providers = raw.providers;
   if (!Array.isArray(providers)) return [];
   return providers.filter(isProviderConfig).map(sanitizeRoutingFields);
+}
+
+/** T-262 — profils connus versés UNE fois dans la config : un profil retiré ensuite à la main ne revient pas. */
+export async function completerProfilsUneFois(providers: ProviderConfig[]): Promise<{ providers: ProviderConfig[]; completes: string[] }> {
+  if ((await readConfig()).profilsFournisseursCompletes === true) return { providers, completes: [] };
+  const { fournisseurs, completes } = completerTraitsConnus(providers);
+  await writeConfig({ ...(completes.length > 0 ? { providers: fournisseurs } : {}), profilsFournisseursCompletes: true });
+  return { providers: fournisseurs, completes };
 }
 
 /** Écrit la liste des fournisseurs dans la config non-secrète (jamais de clé dedans ; fusion racine, cf. appConfig.ts). */

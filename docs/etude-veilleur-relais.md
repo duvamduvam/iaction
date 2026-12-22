@@ -318,6 +318,17 @@ service sans surveillance) :
   config de veilleur reçoit les outils `relais_*` (ils refusent de partir si
   la config n'est pas approuvée).
 
+Le 2026-12-09 (T-242) :
+
+- **La config se modifie aussi depuis la conversation** : l'outil
+  `veilleur_configurer` passe par le même enregistrement scellé que le
+  formulaire. Modèle, effort, plafonds (dans leurs bornes), cadence et
+  marche/arrêt s'appliquent sans question ; adresse, secret, émetteurs, Bash,
+  agent, proxy et autorité de certification demandent un clic, avant/après
+  affiché. Jamais dans un tour du veilleur ni sans humain. Conséquence
+  assumée : un agent de conversation peut relever les plafonds et lever une
+  suspension pour coût, dans les bornes ci-dessus.
+
 ## 4. Phasage
 
 1. **V1 — le bureau publie** : veilleur, format, cycle § 3.3, outil

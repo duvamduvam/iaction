@@ -186,8 +186,10 @@ await cas("attente : la réponse du destinataire est rendue en DONNÉE, ses piè
   const r = await relaisDemander({ destinataire: "bureau", consigne: "publie" }, deps);
   assert(!r.erreur && r.texte.includes("Publié.") && r.texte.includes("DONNÉE"), r.texte);
   assert(!r.texte.includes("faux"), "réponse d'un autre émetteur ignorée");
-  assert(r.texte.includes(path.join("relais-recu", "id1", "journal.txt")), "pièce écrite dans le fil");
-  assert((await fsp.readFile(path.join(cwd, "relais-recu", "id1", "journal.txt"), "utf8")) === "ligne", "contenu");
+  // T-244 : dossier daté, nommé d'après le début de la réponse (plus l'identifiant du fil).
+  const ou = /relais-recu[\\/](\d{4}-\d{2}-\d{2}_publie[^\\/\s]*)[\\/]journal\.txt/.exec(r.texte);
+  assert(ou, `pièce écrite dans un dossier lisible : ${r.texte}`);
+  assert((await fsp.readFile(path.join(cwd, "relais-recu", ou[1], "journal.txt"), "utf8")) === "ligne", "contenu");
   assert(!boite.recus.has("msg-r.md") && !boite.recus.has("r-journal.txt"), "retirées de la boîte");
   assert(boite.recus.has("msg-z.md"), "l'autre laissée");
 });
