@@ -1,7 +1,8 @@
 /*
  * Veilleur du relais — config d'un projet, `<cwd>/.iaction/veilleur.json`. Elle
- * décide d'un dialogue autonome : écrite par l'interface seule, jamais par un
- * agent (garde `estConfigVeilleur`, fichiersSecrets.ts).
+ * décide d'un dialogue autonome : écrite par le sidecar seul (interface, ou
+ * outil `veilleur_configurer`), jamais directement par un agent (garde
+ * `estConfigVeilleur`, fichiersSecrets.ts).
  *
  * Validation PURE et stricte : un champ manquant ou aberrant rend `{ invalide }`
  * avec une raison lisible, jamais une config à moitié bonne (un veilleur ne
@@ -275,8 +276,8 @@ export async function lireConfigVeilleur(
 
 /**
  * Écrit la config d'un projet — RÉSERVÉ au sidecar (méthodes `veilleur.*`,
- * appelées par l'interface) : un agent ne passe jamais par ici, et la garde
- * `estConfigVeilleur` lui interdit le fichier. Validation d'abord (rien
+ * appelées par l'interface ou l'outil `veilleur_configurer`) : la garde
+ * `estConfigVeilleur` interdit le fichier aux agents. Validation d'abord (rien
  * d'invalide n'est écrit), puis écriture atomique (temporaire + renommage).
  */
 export async function ecrireConfigVeilleur(cwd: string, brut: unknown): Promise<{ config: ConfigVeilleur } | { invalide: string }> {

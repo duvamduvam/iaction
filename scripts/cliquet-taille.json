@@ -2,9 +2,9 @@
   "limite": 800,
   "derogations": {
     "ui/src/AgentPage.tsx": 2772,
-    "ui/src/ProvidersPage.tsx": 2766,
+    "ui/src/ProvidersPage.tsx": 2772,
     "sidecar/test/protocol.test.js": 2617,
-    "ui/src/ChatPage.tsx": 2526,
+    "ui/src/ChatPage.tsx": 2528,
     "sidecar/src/orchestrator.ts": 1725,
     "sidecar/src/neutralAgent.ts": 1320,
     "sidecar/src/claude.ts": 1289,

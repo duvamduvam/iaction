@@ -242,7 +242,7 @@ async function testTemoinModelChange() {
           params: {
             cwd,
             prompt: JSON.stringify({
-              appels: [{ modele: "claude-opus-5-5", effort: "medium", raison: "Travail courant : la spec est fermée" }],
+              appels: [{ modele: "claude-opus-5-6", effort: "medium", raison: "Travail courant : la spec est fermée" }],
             }),
             model: "claude-fable-5-1",
             effort: "high",
@@ -277,7 +277,7 @@ async function testTemoinCompactionDemandee() {
           params: {
             cwd,
             prompt: JSON.stringify({ compacter: [{ raison: "Étape 2 terminée, contexte lourd" }] }),
-            model: "claude-opus-5-5",
+            model: "claude-opus-5-6",
             interactive: true,
           },
         });
@@ -286,6 +286,35 @@ async function testTemoinCompactionDemandee() {
           "chunk compaction_demandee",
         );
         await confronter("claude-compaction-demandee-chunk", chunk);
+      },
+      { IACTION_FAKE_CLAUDE_MODULE: path.join(dossierTest, "fakeClaudeModele.mjs"), IACTION_FAKE_CLAUDE_STUDIO: "1" },
+    );
+  } finally {
+    await fsp.rm(cwd, { recursive: true, force: true });
+  }
+}
+
+/* Chunk `fermeture_demandee` (T-231) — même faux SDK, VRAI gestionnaire de `fermer_conversation`. */
+async function testTemoinFermetureDemandee() {
+  const cwd = await fsp.mkdtemp(path.join(os.tmpdir(), "iaction-temoin-fermeture-"));
+  try {
+    await avecSidecar(
+      async ({ send, waitFor }) => {
+        send({
+          id: "temoin-fermeture-1",
+          method: "claude.start",
+          params: {
+            cwd,
+            prompt: JSON.stringify({ fermer_conversation: [{ raison: "L'utilisateur a demandé de fermer la conversation" }] }),
+            model: "claude-opus-5-6",
+            interactive: true,
+          },
+        });
+        const chunk = await waitFor(
+          (e) => e.id === "temoin-fermeture-1" && e.event === "chunk" && e.data.kind === "fermeture_demandee",
+          "chunk fermeture_demandee",
+        );
+        await confronter("claude-fermeture-demandee-chunk", chunk);
       },
       { IACTION_FAKE_CLAUDE_MODULE: path.join(dossierTest, "fakeClaudeModele.mjs"), IACTION_FAKE_CLAUDE_STUDIO: "1" },
     );
@@ -318,7 +347,7 @@ async function testTemoinReveilDemande() {
                 },
               ],
             }),
-            model: "claude-opus-5-5",
+            model: "claude-opus-5-6",
             interactive: true,
           },
         });
@@ -361,6 +390,7 @@ await lancer(
   testTemoinTitreDiscussion,
   testTemoinModelChange,
   testTemoinCompactionDemandee,
+  testTemoinFermetureDemandee,
   testTemoinReveilDemande,
   testTemoinErreur,
 );

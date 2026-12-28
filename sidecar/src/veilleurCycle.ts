@@ -21,10 +21,14 @@
  *   4. décider (veilleurPolitique) — dédoublonnage, profondeur, quota ;
  *   5. pièces téléchargées en mémoire, chacune vérifiée inchangée ;
  *   6. marquer l'`id` `en-cours` AVANT tout effet de bord ;
- *   7. écrire les pièces dans `relais-recu/<fil>/`, lancer le tour ;
+ *   7. écrire les pièces dans `relais-recu/<date>_<objet>/` (T-244), lancer le tour ;
  *   8. garder le texte de la réponse (état) PUIS le déposer, marquer
  *      `repondu`, et seulement alors supprimer le message.
  * Une demande ne disparaît donc jamais sans réponse.
+ *
+ * Accusés de réception (T-241, veilleurAccuse.ts) : `recu` à la relève (rang
+ * dans la file), `lance` avant le tour, `interrompu`/`quota` avant la réponse ;
+ * seulement à un émetteur qui les annonce. Un `accuse` reçu n'est jamais exécuté.
  *
  * Pièces de la réponse (T-230) : un dossier de sortie par demande est créé
  * avant le tour ; après, ses fichiers sont collectés (contrôle de dépôt du
@@ -45,6 +49,8 @@
  */
 
 import { motifSecretDansContenu } from "./fichiersSecrets.js";
+import { accuser, etapeDeFin, piecesAccusees, preparerReleve } from "./veilleurAccuse.js";
+import type { Historique, PieceHistorique } from "./veilleurHistorique.js";
 import { lireMessage, serialiserMessage, type MessageVeilleur, type TypeMessage } from "./veilleurMessage.js";
 import { expediteurEcoute, motifRefus, profondeurSuivante, type Plafonds } from "./veilleurPolitique.js";
 
@@ -77,7 +83,7 @@ export function nomPieceEnBoite(idMessage: string, nom: string): string {
 
 /** Pièces d'un message, telles que reçues avant le tour. */
 export interface PiecesRecues {
-  /** Chemins écrits, relatifs à la racine du projet (`relais-recu/<fil>/…`). */
+  /** Chemins écrits, relatifs à la racine du projet (`relais-recu/<date>_<objet>/…`). */
   ecrites: string[];
   /** Pièces annoncées mais non écrites, avec la raison. */
   refusees: { nom: string; raison: string }[];
@@ -115,6 +121,8 @@ export interface IssueTour {
   depassement?: boolean;
   /** Le tour exige la suspension du veilleur (périmètre constaté non conforme) : le motif. */
   suspension?: string;
+  /** Le tour a buté sur la limite d'usage du compte (accusé `quota`, T-241). */
+  quota?: boolean;
 }
 
 /**
@@ -176,10 +184,11 @@ export interface ConfigVeilleur {
 }
 
 /**
- * Écrit une pièce reçue dans `relais-recu/<fil>/<nom>` du projet, avec les
- * règles du relais (relaisFichiers.ts). Rend le chemin relatif écrit, ou un refus.
+ * Écrit une pièce reçue dans le dossier d'arrivée de la demande `m`
+ * (`relais-recu/<date>_<objet>/`, T-244), avec les règles du relais
+ * (relaisFichiers.ts). Rend le chemin relatif écrit, ou un refus.
  */
-export type RecevoirPiece = (fil: string, nom: string, contenu: Buffer) => Promise<{ chemin: string } | { refus: string }>;
+export type RecevoirPiece = (fil: string, nom: string, contenu: Buffer, m?: Pick<MessageVeilleur, "id" | "corps">) => Promise<{ chemin: string } | { refus: string }>;
 
 export interface DepsVeilleur {
   boite: ClientBoite;
@@ -203,8 +212,12 @@ export interface DepsVeilleur {
   nettoyerSorties?: (repondus: string[]) => Promise<{ retires: number; echecs: { nom: string; cause: string }[] }>;
   /** Arrêt du veilleur : plus de nouveau message, le tour en cours s'interrompt. */
   signal?: AbortSignal;
+  /** Historique consultable (T-232) : une ligne par étape de chaque message ; jamais bloquant. Absent : rien n'est noté. */
+  historique?: Historique;
   /** Ce qui a déjà été signalé au journal (une fois par processus) ; défaut : mémoire du module. */
   dejaSignales?: Set<string>;
+  /** Horloge des accusés de réception (T-241) ; défaut : `Date.now`. */
+  maintenant?: () => number;
 }
 
 /** Ce qu'une relève a fait, pour le journal et les tests. */
@@ -299,6 +312,36 @@ export async function inchangeDansBoite(boite: ClientBoite, f: FichierBoite, oct
   return f.taille === undefined || f.taille === octetsLus;
 }
 
+/** Date de dépôt en millisecondes, ou `null` si le relais ne la donne pas (ou mal). */
+export function instantDeDepot(f: FichierBoite): number | null {
+  const v = f.deposeLe;
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+    const t = Date.parse(v);
+    return Number.isNaN(t) ? null : t;
+  }
+  return null;
+}
+
+/**
+ * Les messages dans l'ordre où ils ont été déposés (T-243) : le relais liste
+ * `msg-<id aléatoire>.md` dans un ordre quelconque, et les demandes sont
+ * traitées une par une. Tri stable : les fichiers sans date gardent l'ordre
+ * de la liste et passent après les fichiers datés.
+ */
+export function ordreDArrivee(recus: FichierBoite[]): FichierBoite[] {
+  return recus
+    .map((f, i) => ({ f, i, t: instantDeDepot(f) }))
+    .sort((a, b) => {
+      if (a.t !== null && b.t !== null && a.t !== b.t) return a.t - b.t;
+      if ((a.t === null) !== (b.t === null)) return a.t === null ? 1 : -1;
+      return a.i - b.i;
+    })
+    .map((x) => x.f);
+}
+
 /**
  * Une relève : lit la boîte, reprend ce qui reste à répondre, traite chaque
  * message `msg-*.md`. Ne lève jamais — un échec sur un message est journalisé
@@ -324,9 +367,12 @@ export async function uneReleve(depsBrutes: DepsVeilleur): Promise<BilanReleve> 
   }
 
   const retires = new Set<string>();
+  let lus: Map<string, Buffer>;
   try {
     await reprendre(deps, recus, retires, bilan);
     await nettoyerReliquats(deps);
+    // T-241 : accusés `recu` (rang dans la file) et accusés reçus devenus inutiles ; contenus réutilisés.
+    lus = await preparerReleve(deps, ordreDArrivee(recus), retires, new Set(await deps.etat.idsTraites()));
   } catch (e) {
     if (!(e instanceof ErreurEtat)) throw e;
     bilan.erreur = e.message;
@@ -334,7 +380,8 @@ export async function uneReleve(depsBrutes: DepsVeilleur): Promise<BilanReleve> 
   }
 
   const signales = deps.dejaSignales ?? signalesDuProcessus;
-  for (const f of recus) {
+  // T-243 : l'ordre d'arrivée, pas celui de la liste du relais (noms aléatoires).
+  for (const f of ordreDArrivee(recus)) {
     if (deps.signal?.aborted || bilan.suspendu) break;
     if (!estNomMessage(f.nom) || retires.has(f.nom)) continue;
     // Émetteur non écouté : ni téléchargé, ni analysé.
@@ -347,7 +394,7 @@ export async function uneReleve(depsBrutes: DepsVeilleur): Promise<BilanReleve> 
       continue;
     }
     try {
-      await traiterUn(deps, f, recus, bilan);
+      await traiterUn(deps, f, recus, bilan, lus.get(f.nom));
     } catch (e) {
       if (e instanceof ErreurEtat) {
         deps.journal("error", "relève arrêtée : état du veilleur en échec", { nom: f.nom, cause: e.message });
@@ -370,6 +417,8 @@ async function reprendre(deps: DepsVeilleur, recus: FichierBoite[], retires: Set
       r = { dest: e.de, ...info };
       await deps.etat.preparerReponse(e.id, r);
       deps.journal("warn", "tour interrompu avant sa réponse : l'émetteur en est informé", { id: e.id, fil: e.fil, de: e.de });
+      // Le texte de la demande est déjà à l'historique (ligne `recu`) ; l'objet n'est pas redit ici.
+      await deps.historique?.noter({ etape: "termine", id: e.id, fil: e.fil, de: e.de, demande: "", texte: CORPS_INTERROMPU, statut: "interrompu-repris" });
     } else {
       const complete = reconstruire(r);
       if (complete !== r) {
@@ -509,8 +558,8 @@ async function nettoyerReliquats(deps: DepsVeilleur): Promise<void> {
   }
 }
 
-async function traiterUn(deps: DepsVeilleur, f: FichierBoite, recus: FichierBoite[], bilan: BilanReleve): Promise<void> {
-  const brut = await deps.boite.telechargerBrut(f.nom);
+async function traiterUn(deps: DepsVeilleur, f: FichierBoite, recus: FichierBoite[], bilan: BilanReleve, dejaLu?: Buffer): Promise<void> {
+  const brut = dejaLu ?? (await deps.boite.telechargerBrut(f.nom));
   if (!(await inchange(deps, f, brut.length))) {
     deps.journal("warn", "message modifié dans la boîte entre la liste et la lecture : rien n'est exécuté", { nom: f.nom, de: f.de });
     return;
@@ -558,8 +607,12 @@ async function traiterUn(deps: DepsVeilleur, f: FichierBoite, recus: FichierBoit
     }
     // Refus répondu : marqué, réponse gardée, déposée, puis seulement retiré.
     await deps.etat.marquerEnCours(meta);
-    const r = reponse(m, "info", `Demande non traitée — ${refus.motif}.`, deps.nouvelId);
-    if (await deposer(deps, m.id, f.de, r)) await deps.boite.supprimer(f.nom);
+    const texteRefus = `Demande non traitée — ${refus.motif}.`;
+    const r = reponse(m, "info", texteRefus, deps.nouvelId);
+    await deps.historique?.noter({ etape: "recu", id: m.id, fil: m.fil, de: f.de, demande: m.corps, texte: m.corps });
+    const partie = await deposer(deps, m.id, f.de, r);
+    if (partie) await deps.boite.supprimer(f.nom);
+    await deps.historique?.noter({ etape: "termine", id: m.id, fil: m.fil, de: f.de, demande: m.corps, texte: texteRefus, statut: partie ? "refuse" : "non-depose", coutUsd: 0 });
     deps.journal("warn", "message refusé, émetteur informé", { nom: f.nom, de: f.de, motif: refus.motif });
     bilan.refuses.push(m.id);
     return;
@@ -578,11 +631,14 @@ async function traiterUn(deps: DepsVeilleur, f: FichierBoite, recus: FichierBoit
   deps.journal("info", "tour lancé", { nom: f.nom, de: f.de, fil: m.fil, id: m.id, pieces: m.pieces?.length ?? 0 });
 
   const pieces: PiecesRecues = { ecrites: [], refusees: [...telechargees.refusees] };
+  const arrivees: { nom: string; chemin: string }[] = [];
   for (const p of telechargees.lues) {
     try {
-      const r = deps.recevoirPiece ? await deps.recevoirPiece(m.fil, p.nom, p.contenu) : { refus: "réception des pièces indisponible" };
-      if ("chemin" in r) pieces.ecrites.push(r.chemin);
-      else pieces.refusees.push({ nom: p.nom, raison: r.refus });
+      const r = deps.recevoirPiece ? await deps.recevoirPiece(m.fil, p.nom, p.contenu, m) : { refus: "réception des pièces indisponible" };
+      if ("chemin" in r) {
+        pieces.ecrites.push(r.chemin);
+        arrivees.push({ nom: p.nom, chemin: r.chemin });
+      } else pieces.refusees.push({ nom: p.nom, raison: r.refus });
     } catch (e) {
       pieces.refusees.push({ nom: p.nom, raison: `écriture impossible (${String(e)})` });
     }
@@ -590,6 +646,10 @@ async function traiterUn(deps: DepsVeilleur, f: FichierBoite, recus: FichierBoit
     await deps.boite.supprimer(p.nomBoite).catch((e: unknown) => deps.journal("warn", "pièce non retirée de la boîte", { piece: p.nomBoite, cause: String(e) }));
   }
   for (const p of pieces.refusees) deps.journal("warn", "pièce non reçue", { id: m.id, fil: m.fil, piece: p.nom, raison: p.raison });
+  // T-244 : la ligne `recu` garde chaque pièce et son emplacement (ou sa raison de refus).
+  const pieceH: PieceHistorique[] = [...arrivees, ...pieces.refusees.map((p) => ({ nom: p.nom, refus: p.raison }))];
+  await deps.historique?.noter({ etape: "recu", id: m.id, fil: m.fil, de: f.de, demande: m.corps, texte: m.corps, ...(pieceH.length > 0 ? { pieces: pieceH } : {}) });
+  await accuser(deps, m, f.de, { etape: "lance", ...(m.pieces?.length ? { pieces: piecesAccusees(pieces, arrivees) } : {}) });
 
   // Dossier de sortie créé (vide) avant le tour ; un échec se dit, le tour part sans.
   let sortie: string | undefined;
@@ -602,6 +662,8 @@ async function traiterUn(deps: DepsVeilleur, f: FichierBoite, recus: FichierBoit
   }
 
   const issue = await deps.lancer(m, f.de, { pieces, ...(sortie ? { sortie } : {}), ...(deps.signal ? { signal: deps.signal } : {}) });
+  const fin = etapeDeFin(issue);
+  if (fin) await accuser(deps, m, f.de, { etape: fin });
 
   const plafond = deps.config.plafonds.coutParMessage;
   const inconnuApresInterruption = issue.interrompu === true && issue.coutUsd === null;
@@ -633,6 +695,9 @@ async function traiterUn(deps: DepsVeilleur, f: FichierBoite, recus: FichierBoit
   }
   if (depasse) corps = `${corps}\n\n— ${motifSuspension} : le veilleur est suspendu jusqu'à sa réactivation par un humain.`;
 
+  // Ce qui part, tel quel (texte de remplacement si retenu, lignes de refus de pièces comprises), et si c'est parti.
+  let partie = corps;
+  let deposee = false;
   try {
     // L'id de la réponse est fixé AVANT les pièces (elles le portent dans leur nom en boîte).
     const idReponse = deps.nouvelId();
@@ -656,13 +721,18 @@ async function traiterUn(deps: DepsVeilleur, f: FichierBoite, recus: FichierBoit
       }
     }
     const r = composer(confirmees);
-    if (await deposer(deps, m.id, f.de, r, prevues.length > 0 ? { prevues: [...confirmees], confirmees } : undefined)) {
+    partie = `${corps}${ligneRefus(refus)}`;
+    deposee = await deposer(deps, m.id, f.de, r, prevues.length > 0 ? { prevues: [...confirmees], confirmees } : undefined);
+    if (deposee) {
       await deps.boite.supprimer(f.nom);
       deps.journal("info", "réponse déposée", { fil: m.fil, enReponseA: m.id, de: f.de, coutUsd: issue.coutUsd, pieces: confirmees.length });
       await retirerSortie(deps, m.id);
     }
     bilan.traites.push(m.id);
   } finally {
+    // Ligne `termine` : jamais bloquante ; écrite même si le dépôt a échoué (statut `non-depose`).
+    const statut = !deposee ? "non-depose" : motifSecret ? "retenu" : depasse ? "suspendu" : issue.interrompu === true ? "interrompu" : "repondu";
+    await deps.historique?.noter({ etape: "termine", id: m.id, fil: m.fil, de: f.de, demande: m.corps, texte: partie, statut, coutUsd: issue.coutUsd });
     // Dépôt réussi ou non, un dépassement suspend : la dépense est faite.
     if (depasse) {
       await deps.etat.suspendre(motifSuspension);

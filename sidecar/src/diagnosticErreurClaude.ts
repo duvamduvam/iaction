@@ -33,7 +33,7 @@ export type FamilleErreurClaude =
   | "inconnue";
 
 /** Abonnement saturé — le mot « limit » côtoie souvent « credit »/« plan ». */
-const RE_ABONNEMENT = /usage limit|rate.?limit|limit reached|quota/i;
+const RE_ABONNEMENT = /usage limit|rate.?limit|limit reached|hit your (usage )?limit|quota/i;
 
 /**
  * HTTPS intercepté. Doit primer sur le réseau : le message complet observé en

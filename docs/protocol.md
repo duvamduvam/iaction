@@ -560,6 +560,7 @@ Les traces `console.log` des bibliothèques tierces vont sur stderr, jamais sur 
 | `compact` | `{trigger, preTokens}` | compaction de contexte terminée (`trigger` = `manual` pour « /compact », `auto` pour la compaction automatique du CLI ; `preTokens` = contexte avant compaction, `null` si inconnu) — un tour « /compact » ne produit AUCUN texte : sans ce chunk, l'UI n'a aucun signal de fin de travail |
 | `model_change` | `{from, to, effortFrom, effortTo, raison}` | T-207 — l'agent vient de changer lui-même de modèle (et/ou d'effort) via l'outil `mcp__studio__changer_modele`. **Déjà appliqué** au moteur (`setModel` / `applyFlagSettings`) quand le chunk part, dans le tour en cours : l'UI n'a qu'à aligner ses sélecteurs (les tours suivants partent avec) et afficher le bandeau « L'agent est passé à … · Annuler ». `from`/`effortFrom` = valeurs d'avant (`null` = inconnu ou défaut), `to`/`effortTo` = valeurs d'après (`effortTo` = `effortFrom` si l'agent n'a pas touché à l'effort), `raison` = la phrase de l'agent. Jamais émis si le moteur a refusé le changement (l'agent reçoit alors une erreur d'outil) ni quand le modèle demandé est déjà en place. Témoin : `fixtures/protocole/claude-model-change-chunk.json` |
 | `compaction_demandee` | `{raison}` | T-216 — l'agent a programmé le compactage de sa conversation via l'outil `mcp__studio__compacter`. **Rien n'est compacté** dans le tour : l'UI met `/compact` en file pour la conversation (une fois au plus, comme le bouton « Compacter » pendant un tour en cours) et affiche l'avis « L'agent a demandé un compactage — il partira à la fin du tour · Annuler » ; « Annuler » retire `/compact` de la file. La commande part quand le tour rend vraiment la main (après les rapports de tâches de fond, ou « Rendre la main ») ; « Arrêter » vide la file, elle comprise. `raison` = la phrase de l'agent (chaîne vide tolérée : la demande reste valable). Témoin : `fixtures/protocole/claude-compaction-demandee-chunk.json` |
+| `fermeture_demandee` | `{raison}` | T-231 — l'agent demande la fermeture de l'onglet de sa conversation via l'outil `mcp__studio__fermer_conversation`. **Rien n'est fermé** dans le tour : l'UI note la demande sur la conversation (éphémère, jamais persistée) et ferme l'onglet quand le tour a rendu la main ET que la file est vide ; elle affiche « L'agent a fermé la conversation — elle reste dans Sessions. ». « Arrêter » annule la demande, de même qu'un message qui part de la file (on continue). `raison` = la phrase de l'agent (chaîne vide tolérée). Témoin : `fixtures/protocole/claude-fermeture-demandee-chunk.json` |
 | `reveil_demande` | `{heures, surResetQuota, prompts, raison}` | T-219 — l'agent demande d'armer le réveil d'IAction via `mcp__studio__programmer_reveil`. **Rien n'est armé** dans le sidecar : l'UI construit un `Reveil` (`ui/src/reveil.ts`, T-120) sur la conversation du tour, comme le contrôle ⏰ (cible de réouverture du quota figée à l'armement, repère d'armement à l'instant), avec une notice dans le fil et une entrée de journal canal `reveil`. Il est visible et annulable dans ⏰ et ne part que si l'application reste ouverte (T-121). `heures` = uniquement des « HH:MM » valides (le sidecar écarte les autres), `prompts` non vide. Côté UI, un réveil sans échéance calculable (pas d'heure, `surResetQuota` sans réouverture connue) est refusé : notice + `warn`. Témoin : `fixtures/protocole/claude-reveil-demande-chunk.json` |
 | `push_perdu` | `{contenu, avaitPieces}` | T-087 — un `claude.push` jamais injecté (aucun `tool_result` du fil depuis) ressort ici, **avant** le `done`/`error` de clôture : l'UI repose `contenu` en file d'attente et marque la bulle « en cours de tour » correspondante comme reportée ; `avaitPieces` commande la restauration des pièces jointes (voir § `claude.push`) |
 | `sous_agent_battement` | `{toolUseId, outils, dernierOutil, instant}` | T-102 — un sous-agent (`Task`/`Agent`, en vol) vient d'utiliser un outil de plus. `toolUseId` = id du `Task`/`Agent` LANCEUR (le même que son `tool_use` dans le fil, pas celui de l'outil intérieur) ; `outils` = compteur CUMULÉ d'outils vus chez ce sous-agent ; `dernierOutil` = nom du dernier outil observé ; `instant` = epoch ms de cette observation. Ne réintroduit PAS le détail que T-092 a retiré du fil (jamais l'entrée/sortie de l'outil) : sert uniquement à faire battre une ligne discrète sous l'appel `Agent`, pour qu'un sous-agent qui tourne plusieurs dizaines de minutes reste distinguable d'un blocage |
@@ -781,9 +782,23 @@ l'outil `compacter` (`mcp__studio__compacter`, auto-autorisé : pas de modale).
 Entrée : `raison` (une phrase, obligatoire, non vide). Effet : chunk
 `compaction_demandee`, entrée de journal `info` (« compactage demandé par
 l'agent », `raison` et `sessionId`), et le modèle lit « Compactage programmé :
-il partira dès la fin de ce tour. Termine ton tour normalement (résumé court
-de l'état si utile). ». Exposé aux tours `interactive` seulement, hors chat
+il partira dès la fin de ce tour, donc APRÈS le rapport de toute tâche de fond
+ou agent encore en cours. Ne lance plus rien en arrière-plan. Termine ton tour
+normalement (résumé court de l'état si utile). » (T-247). Exposé aux tours `interactive` seulement, hors chat
 pur — mais AUSSI sous `modeleVerrouille`.
+
+**Fermeture demandée par l'agent** (T-231) : le même serveur `studio` porte
+l'outil `fermer_conversation` (`mcp__studio__fermer_conversation`,
+auto-autorisé : pas de modale — fermer un onglet ne détruit rien, la
+conversation reste dans « Sessions »). Entrée : `raison` (une phrase,
+obligatoire, non vide). Effet : chunk `fermeture_demandee`, entrée de journal
+`info` (« fermeture de conversation demandée par l'agent », `raison` et
+`sessionId`), et le modèle lit « Fermeture programmée : l'onglet de cette
+conversation se fermera dès la fin de ce tour (elle reste retrouvable dans
+Sessions). Termine ton tour par une phrase courte, sans autre action. ». La
+description de l'outil le réserve à une demande explicite de l'utilisateur.
+Exposé aux tours `interactive` seulement, hors chat pur — mais AUSSI sous
+`modeleVerrouille`.
 
 **Réveil armé par l'agent** (T-219) : le même serveur `studio` porte l'outil
 `programmer_reveil` (`mcp__studio__programmer_reveil`, auto-autorisé : pas de
@@ -934,6 +949,7 @@ d'agent que Claude — même contrat d'événements que `claude.start`
   "messages":[{"role":"system","content":"…"},{"role":"user","content":"…"}],
   "permissionMode":"default|acceptEdits|bypassPermissions",
   "tools":null,
+  "interactive":true,
   "maxTurns":24}}
 ```
 
@@ -943,9 +959,13 @@ d'agent que Claude — même contrat d'événements que `claude.start`
 - Boucle : POST chat/completions stream avec la palette d'outils ; chaque
   `tool_calls` → exécution locale (voir palette) → renvoi du résultat →
   itération, jusqu'à réponse finale sans outil ou `maxTurns` atteint
-  (alors `done.subtype="max_turns"`).
+  (alors `done.subtype="max_turns"`). `maxTurns` absent = aucun plafond
+  (T-234) : seul l'arrêt manuel interrompt la boucle.
 - `done` : `{sessionId:null, subtype:"success|max_turns|aborted|…",
-  result, usage:{inputTokens,outputTokens} (cumulé), totalCostUsd:null}`.
+  result, usage:{inputTokens,outputTokens} (cumulé), contextTokens, totalCostUsd:null}`.
+  `usage` somme toutes les étapes de la boucle (base du coût) ; `contextTokens`
+  = prompt du DERNIER appel (occupation réelle de la fenêtre, jauge
+  Contexte — T-234), `null` si le fournisseur n'a rien remonté.
 - R6-A : les réglages provider R0 (`fallbackModels`, `priceSort`,
   `usageAccounting` — voir `providers.set`) s'appliquent aussi aux
   complétions de la boucle, et l'usage étendu remonté (`usage.cost`, tokens
@@ -966,11 +986,37 @@ d'agent que Claude — même contrat d'événements que `claude.start`
   lecture seule) échappe à l'allowlist, comme les outils MCP côté Claude.
 - `neutral.permission` / `neutral.abort` : mêmes contrats que
   `claude.permission` / `claude.abort` (params `targetId`/`permissionId`…).
+- `interactive` (T-235) : `true` = un humain peut répondre en direct (page
+  Projets). Seul cas où l'outil `ask_user` est DÉCLARÉ au modèle (hors
+  allowlist `tools`, comme `mcp__studio__ask_user` côté Claude) et où la
+  consigne de question est ajoutée au message système (`ask_user`, jamais
+  `mcp__studio__ask_user`). Absent/`false` (orchestration, veilleur, tâches de
+  fond) : l'outil n'existe pas, un appel obtient `outil inconnu`. Le pont est
+  celui de Claude : chunk `permission_request` de `toolName`
+  `mcp__studio__ask_user` (`toolInput.questions[]`, nom que la modale de l'UI
+  reconnaît), réponse par `neutral.permission` — `allow` + `message` = la
+  réponse rendue au modèle, `deny` = question ignorée. Un tour interrompu
+  rend les questions en attente « sans réponse ».
+- Flux coupé (T-236) : si la lecture du flux SSE d'une étape lève (ex.
+  `terminated`), l'étape est rejouée à l'identique, 2 fois au plus, après 2 s
+  puis 5 s (abandonnables par `neutral.abort`). Sûr car les appels d'outils
+  d'une étape ne s'exécutent qu'après la fin de son flux : une coupure
+  précède toujours tout outil de l'étape. Le texte déjà émis ne se retire
+  pas : un chunk `text` « _[flux coupé, nouvelle tentative n/2]_ » sépare
+  l'amorce coupée de la reprise (l'amorce n'entre pas dans l'historique).
+  Chaque coupure et chaque tentative est écrite au journal (scope `neutral`,
+  niveau `warn` : `message`, `cause`, `etape`, `ecouleMs`, `tentative`). Après
+  la dernière tentative : `error` « erreur réseau: <message> (cause : <cause>)
+  — après 2 nouvelles tentatives ».
 
 ### Palette d'outils du moteur neutre
 
 Tous les chemins sont résolus relativement à `cwd` et DOIVENT rester dans
 `cwd` (garde anti-traversée : résolution + préfixe, sinon erreur d'outil).
+Exception (T-234) : en `bypassPermissions` (mode Autonome), la garde est levée
+et `~` est développé — `bash` écrivait déjà partout, la garde ne protégeait
+rien et faisait perdre des étapes. La garde des fichiers de secrets (T-220)
+reste active dans tous les modes.
 
 | outil | input | permission | comportement |
 |---|---|---|---|
@@ -2292,9 +2338,9 @@ appelé, et pour compléter un tier manquant ou invalide) :
 | tier | cible |
 |---|---|
 | trivial | claude · `claude-haiku-5-5` |
-| simple | claude · `claude-sonnet-5-5` |
-| moyen | claude · `claude-opus-5-5` |
-| complexe | claude · `claude-opus-5-5` |
+| simple | claude · `claude-sonnet-5-6` |
+| moyen | claude · `claude-opus-5-6` |
+| complexe | claude · `claude-opus-5-6` |
 
 Tout-abonnement depuis le 2026-07-29 (choix utilisateur : abonnement Max,
 qwen local trop lent en réponse). Le local reste utilisable via la table configurée ou une
@@ -2738,6 +2784,38 @@ seuil donné par l'utilisateur) : rien n'est injecté dans le prompt système ni
 dans les messages. Aucun relevé : texte « Aucun relevé d'usage disponible
 pour ce compte » sans `isError`. Lecture en échec : `isError` et ligne
 d'erreur au journal.
+
+### Outil `veilleur_historique` — demandes reçues par le veilleur (moteur Claude, T-232)
+
+Même serveur MCP `iaction`, présent dans tout tour **sauf un tour lancé par le
+veilleur** (même règle que `relais_*` : un message venu d'un autre studio ne se
+fait pas rendre les demandes passées) (`mcp__iaction__veilleur_historique`, args
+`query?`, `depuis?`, `fil?`). Lecture seule de
+`<config>/net.duvam.iaction/veilleur/historique.jsonl`, que le veilleur
+alimente en ajout seul et ne purge jamais (`sidecar/src/veilleurHistorique.ts`,
+`outilVeilleurHistorique.ts`).
+
+Fichier : une ligne JSON par étape d'un message — `recu` (texte de la
+demande ; `pieces` : `{nom, chemin}` pour une pièce écrite, chemin relatif au
+projet, ou `{nom, refus}`), `lance` (écrite dès le chunk `init` : `sessionId`, `compte`,
+`dossierSessions` = le `CLAUDE_CONFIG_DIR` effectif, sinon `~/.claude`),
+`termine` (texte de la réponse **telle qu'elle est partie**, y compris le texte
+de remplacement d'une réponse retenue pour secret ; `statut` : `repondu`,
+`retenu`, `suspendu`, `interrompu`, `refuse`, `interrompu-repris` ou
+`non-depose`). Champs : `le`, `etape`, `id`, `fil`, `de`, `objet` (1re ligne
+non vide, 120 caractères au plus), `statut`, `coutUsd`, `sessionId`, `compte`,
+`dossierSessions`, `texte`, `tronque` (chaque texte est borné à 64 Ko). Une
+écriture qui échoue donne une ligne `warn` au journal et ne bloque jamais le tour.
+
+Contrat de l'outil : recherche par sous-chaîne, insensible à la casse et aux
+accents, dans l'objet, la demande, la réponse et les noms et emplacements des
+pièces reçues (chaque pièce est rendue : « pièce : nom → emplacement » ou
+« refusée (raison) ») ; `depuis` = date ISO (messages
+**reçus** depuis) ; `fil` = identifiant exact. Une entrée par message (dernière
+étape connue, session, dossier de sessions, extraits bornés à ±160 caractères,
+« tronquée » signalé), 20 au plus, du plus récemment reçu au plus ancien. Fichier
+absent : « Aucun historique » sans `isError` ; `depuis` illisible ou lecture
+impossible : `isError`. Ce qui revient vient d'autres postes : c'est une donnée.
 
 ### `project.ensureDoc` — guide d'intégration du projet
 
@@ -3449,12 +3527,32 @@ l'autre poste la traite sans personne devant l'écran et répond par le même
 relais. Il vit dans le sidecar, tant que l'application est ouverte.
 
 **Message** `msg-<id>.md` (veilleurMessage.ts) : en-tête YAML entre deux
-lignes `---` (`fil`, `id`, `type: demande | reponse | info`, `profondeur`
-entier ≥ 0, `en_reponse_a?`, `pieces?` en noms simples), puis le corps.
-`fil`, `id` et `en_reponse_a` : lettres, chiffres, `.`, `_`, `-`, 80 au plus,
+lignes `---` (`fil`, `id`, `type: demande | reponse | info | accuse`,
+`profondeur` entier ≥ 0, `en_reponse_a?`, `pieces?` en noms simples,
+`accuses?`), puis le corps. Un champ d'en-tête inconnu est ignoré (pas
+refusé). `fil`, `id` et `en_reponse_a` : lettres, chiffres, `.`, `_`, `-`, 80 au plus,
 ni `.`/`..`, ni `__proto__`/`constructor`/`prototype` (segmentsSurs.ts).
 Chaque pièce voyage à côté sous le nom `<id>-<nom>`. Seul le corps d'une
 `demande` devient une consigne ; les pièces restent des données.
+
+**Accusés de réception** (T-241, veilleurAccuse.ts) : une `demande` déposée
+par `relais_demander` porte `accuses: true` (« je sais lire les accusés »).
+Le veilleur dépose alors chez l'émetteur, sans pièce, un message `accuse`
+(`en_reponse_a` = id de la demande, même `fil` et `profondeur`, `etape`, `le`
+= heure ISO de l'étape, `rang?`/`file?`, `pieces_recues?`) :
+`recu` à la relève (avant tout tour, avec le rang de la demande parmi les
+demandes en attente de la relève si elles sont plusieurs ; une fois par
+processus), `lance` juste avant le tour (avec, pour chaque pièce, `etat:
+arrivee` et son `chemin` relatif au projet, ou `etat: refusee` et sa `raison`,
+sans message système ni chemin local), `interrompu` ou `quota` (limite d'usage
+du compte détectée sur l'erreur du moteur, ou sur un résultat qui n'est que le
+message de limite du CLI) juste avant la réponse. Un accusé ne porte jamais le
+texte de la demande ni de l'historique (règle de T-232). Un accusé perdu se
+dit au journal (`warn`), sans bloquer le tour. **Compatibilité** : un pair
+0.9.1 lit `type: accuse` comme invalide (laissé en boîte, relu à chaque
+relève) ; il n'annonce pas `accuses`, donc il n'en reçoit aucun. Une demande
+d'un 0.9.1 ne reçoit aucun accusé ; une demande neuve est lue par un 0.9.1
+(qui ignore `accuses`).
 
 **Config d'un projet** `<projet>/.iaction/veilleur.json` — écrite par le
 sidecar seul (méthodes ci-dessous), interdite aux agents par la garde
@@ -3489,17 +3587,28 @@ fichier et recalculent AVANT toute requête : empreinte différente ou absente
 hors de l'interface : ré-enregistre-la dans la section Veilleur », aucune
 requête réseau, aucun tour. Un secret `veilleur.empreinte` de la forme
 précédente (sans suffixe) n'est jamais lu. Ces méthodes ne sont joignables que
-par le protocole : aucun outil d'agent n'écrit la config ni un scellé
-(`secrets_lister` ne rend que des noms).
+par le protocole et par l'outil `veilleur_configurer` (ci-dessous, T-242) ;
+aucun autre outil d'agent n'écrit la config ni un scellé (`secrets_lister` ne
+rend que des noms).
 
 **Fichiers du poste**, hors projet, sous `<config>/net.duvam.iaction/veilleur/` :
 `poste.json` (`{cwd}` du seul projet veilleur du poste), `etat.json` (par
 id : `en-cours` ou `repondu`, et la réponse à déposer tant que son dépôt n'a
 pas réussi ; tours du jour ; suspension), `fils.json` (session Claude, cumul
-de coût de la session, profondeur maximale et destinataire de chaque fil).
+de coût de la session, profondeur maximale et destinataire de chaque fil ;
+côté émetteur, `suivi` : la dernière demande déposée sur le fil, son heure de
+dépôt et son dernier état connu, fusion de ses accusés).
 Purge à 8 jours, écritures atomiques, mémoire mise à jour après l'écriture
 seulement. Seul un fichier ABSENT donne un état neuf ; illisible ou
 corrompu ⇒ `invalide`.
+`historique.jsonl` (T-232) : ajout seul, **jamais purgé**, une ligne par étape
+de chaque message (`recu`, avec ses pièces et leur emplacement, `lance` dès le
+chunk `init`, `termine`) ; c'est lui
+qu'on consulte pour retrouver une demande ancienne (`fils.json` est une
+mémoire de travail, pas une archive). Le chunk `init` mémorise aussi la
+session du fil dans `fils.json` sans attendre la fin du tour ; le journal dit
+« tour lancé — session » puis « tour terminé » avec `sessionId` et
+`dossierSessions`. Format et outil : « Outil `veilleur_historique` ».
 
 **États** : `inactif`, `actif`, `suspendu` (coût au-delà du plafond, ou
 inconnu après une interruption ; persistant, levé par `veilleur.activer`),
@@ -3516,7 +3625,7 @@ de l'entrée standard) : le veilleur s'arrête et son tour est interrompu, 10 s
 au plus, avant le vidage du journal.
 
 **Ce que le scellé ne protège pas** : `etat.json`, `fils.json` et
-`poste.json` sont écrivables par un tour avec Bash (quota et suspension
+`poste.json` (et `historique.jsonl`, simple donnée de consultation) sont écrivables par un tour avec Bash (quota et suspension
 remis à zéro, sessions perdues, veilleur relancé sur un projet déjà
 approuvé). **Limite fonctionnelle** : sur un poste où le déverrouillage
 automatique du coffre est interdit, le coffre se ferme au verrouillage de
@@ -3536,12 +3645,19 @@ fichier) → relève :
 3. message téléchargé, puis boîte relistée : même nom, émetteur, `taille` et
    `depose_le` exigés (le broker écrase un fichier de même nom), sinon rien
    n'est exécuté ni supprimé ; même contrôle pour chaque pièce ;
-4. `reponse` et `info` laissées en boîte (jamais exécutées ni marquées) ;
+4. `reponse`, `info` et `accuse` laissées en boîte (jamais exécutées ni
+   marquées) ; un `accuse` est retiré quand la `reponse`/`info` de la même
+   demande et du même émetteur est en boîte, ou après 24 h (`depose_le`) ;
    message invalide laissé ; id déjà répondu retiré ; profondeur au plafond
    ou quota atteint → `info` de refus ;
 5. sinon : pièces en mémoire, **id marqué `en-cours`**, pièces écrites dans
-   `relais-recu/<fil>/<nom>` (règles du relais, noms réservés de Windows
-   refusés, points et espaces finaux retirés avant le test des consignes)
+   le dossier d'arrivée de la demande, `relais-recu/<AAAA-MM-JJ>_<objet>/<nom>`
+   (T-244 : date locale de réception ; objet = 1re ligne non vide du corps,
+   marques de titre ôtées, ascii, minuscules, tirets, 40 caractères au plus,
+   `sans-objet` à défaut ; dossier créé à la première pièce, jamais réutilisé :
+   `-2`, `-3`… si le nom est pris ; règles du relais, noms réservés de Windows
+   refusés, points et espaces finaux retirés avant le test des consignes ;
+   les pièces reçues avant T-244 restent dans `relais-recu/<fil>/`)
    puis retirées de la boîte, tour, réponse (`type: reponse`,
    `profondeur + 1`) GARDÉE dans l'état puis déposée, `repondu`, suppression
    du message. Une réponse qui porte une valeur du coffre ou un secret de
@@ -3620,7 +3736,8 @@ le scellé est vérifié au premier battement.
 
 **Événement** `veilleur` (sans `id`, comme `ready`, relayé tel quel par
 `sidecar:event`) : le statut, à chaque transition d'état et après une relève
-qui a traité, refusé ou repris un message.
+qui a traité, refusé ou repris un message. `configModifiee: true` (T-242,
+événement seulement) : la config a changé hors du formulaire, l'interface la relit.
 
 **Outils d'agent** (serveur in-process `iaction`, tours de projet Claude
 seulement, et seulement si `.iaction/veilleur.json` existe ; jamais dans un
@@ -3638,12 +3755,30 @@ tour du veilleur) :
   plafond. `attendreMin` (défaut 15, 0 = rendre la main, borné par le délai
   des outils MCP du tour moins une minute) : relève de la boîte locale toutes
   les 15 s, rend la première `reponse`/`info` DU DESTINATAIRE dont
-  `en_reponse_a` est l'id déposé (pièces écrites dans `relais-recu/<fil>/`),
-  puis la retire. Délai dépassé : rend l'id et le fil, et dit d'appeler
+  `en_reponse_a` est l'id déposé (pièces écrites dans `relais-recu/<AAAA-MM-JJ>_<début de la réponse>/`, T-244),
+  puis la retire ; un `accuse` n'arrête jamais l'attente. Délai dépassé : rend
+  l'id, le fil, le dernier état connu de la demande, et dit d'appeler
   `relais_reponse`.
 - `relais_reponse {fil}` : fil ouvert depuis ce poste seulement ; rend les
   `reponse`/`info` de ce fil venues de son destinataire et les retire, ou
-  « Rien pour l'instant ».
+  « Rien pour l'instant » suivi du dernier état connu de la dernière demande
+  du fil (« relevée à 14 h 02 (rang 2 sur 3), tour lancé à 14 h 05, en
+  cours », pièces arrivées ou refusées chez le destinataire) ; sans aucun
+  accusé 10 min après le dépôt : « pas relevée depuis N min : veilleur du
+  destinataire peut-être arrêté, ou en ancienne version ».
+  Les deux outils lisent les `accuse` du fil venus du destinataire, les
+  fusionnent dans `fils.json` (l'accusé le plus récent d'une étape l'emporte),
+  PUIS les retirent de la boîte.
+- `veilleur_configurer {actif?, modele? (identifiant, ou famille `opus`/`sonnet`/`haiku`/`fable` = toujours le dernier), effort?, cadenceSec?, profondeur?,
+  coutParMessage?, toursParJour?, dureeMin?, expediteurs?, agent?, bash?, url?,
+  jetonSecret?, ca?, proxy?}` (T-242) : tours `interactive` seulement. Sans
+  argument, rend la config et l'état. Sinon, applique les champs fournis par
+  `veilleur.configurer` (validé, scellé), puis `activer`/`desactiver` si `actif`
+  est fourni. `expediteurs`, `agent`, `bash`, `url`, `jetonSecret`, `ca`,
+  `proxy`, une config non approuvée, ou le remplacement du veilleur d'un autre
+  projet : question à l'utilisateur avec l'avant/après ; sans la réponse exacte
+  « Appliquer », ou si la config a changé entre-temps, rien n'est écrit. Coffre
+  fermé : refus. La première config se crée dans l'interface.
 
 Ce qui revient est présenté comme une DONNÉE (même phrase que
 `relais_recuperer`), corps entre `<<<` et `>>>`. Journal : canal `relais`

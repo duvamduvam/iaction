@@ -22,7 +22,7 @@
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { errMessage, isNonEmptyString, isPlainObject } from "./base.js";
-import { COMPTE_PAR_DEFAUT, compteConnu, compteDeLigne, compteDemande } from "./compteClaude.js";
+import { COMPTE_PAR_DEFAUT, compteConnu, compteDeLigne, compteDemande, compteParDefautEffectif } from "./compteClaude.js";
 import type { EngineEmitter } from "./engine.js";
 import * as journal from "./journal.js";
 import {
@@ -340,13 +340,14 @@ export async function autoDebordCostUsdThisMonth(): Promise<number> {
     ...(await readJsonlTail(eventsPath(), DEBORD_TAIL_BYTES)),
   ];
   const now = new Date();
+  const principal = compteParDefautEffectif();
   let sum = 0;
   for (const ev of events) {
     if (ev.routeDebord !== true) {
       continue;
     }
-    // T-191 — le plafond de débord ne compte que le compte principal.
-    if (compteDeLigne(ev) !== COMPTE_PAR_DEFAUT) {
+    // T-191 — le plafond de débord ne compte que le compte principal (T-251 : le compte effectif).
+    if (compteDeLigne(ev) !== principal) {
       continue;
     }
     if (typeof ev.costUsd !== "number" || !Number.isFinite(ev.costUsd)) {

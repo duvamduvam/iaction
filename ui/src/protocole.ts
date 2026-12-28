@@ -183,6 +183,19 @@ export function parseCompactionDemandee(data: Record<string, unknown>): Compacti
 }
 
 /**
+ * T-231 — chunk `fermeture_demandee` : l'agent demande la fermeture de l'onglet
+ * de sa conversation (outil `fermer_conversation`). Même tolérance que
+ * `compaction_demandee` : la demande EST le signal, la raison peut être vide.
+ */
+export interface FermetureDemandeeData {
+  raison: string;
+}
+
+export function parseFermetureDemandee(data: Record<string, unknown>): FermetureDemandeeData {
+  return { raison: typeof data.raison === "string" ? data.raison : "" };
+}
+
+/**
  * T-219 — chunk `reveil_demande` : l'agent demande d'armer un réveil sur sa
  * conversation (outil `programmer_reveil`). Parsing défensif : heures et
  * prompts non textuels sont écartés ; la validité (heure bien formée,

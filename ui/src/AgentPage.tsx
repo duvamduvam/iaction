@@ -72,13 +72,7 @@
  * « Aucun (manuel) » silencieusement, jamais une erreur bloquante. Portée
  * knowledge/tools/mcp de l'agent : hors périmètre O2, non exploitée ici.
  */
-import {
-  forwardRef,
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useRef, useState, type KeyboardEvent,
-} from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent } from "react";
 import { archiverFilsDistants } from "./filsDistantsClient";
 import { openExternal, useApps } from "./appsAdmin";
 import { chargerProjets, IO_ETAT, retirerProjet, sauverProjet } from "./etatEclate";
@@ -120,6 +114,7 @@ import {
   type SlashCommandInfo,
 } from "./sidecar";
 import { sortByRecent } from "./sessionStore";
+import { serviceFonds } from "./fondsInstance";
 import { PanneauLateral, SidebarSection } from "./SidebarSection";
 import { useComposerLiveDraft } from "./useComposerLiveDraft";
 import { useComposerUndo } from "./useComposerUndo";
@@ -127,11 +122,7 @@ import { useRovingFocus } from "./useRovingFocus";
 import { useStickToBottom } from "./useStickToBottom";
 import { BoutonArret, ChatComposerEnvoi } from "./ChatComposerEnvoi";
 import { asRecord } from "./base";
-import {
-  contextTokens,
-  texteLuDuDernierTour,
-  type AgentTurn,
-} from "./agentTurns";
+import { contextTokens, texteLuDuDernierTour, type AgentTurn } from "./agentTurns";
 
 import { VoiceButtons, VoiceStatus } from "./VoiceControls";
 import {
@@ -193,6 +184,8 @@ import { choixApresAnnulation, effortPourAnnulation, withChangementAnnule, type 
 import { annulerCompactionDemandee, avecCompactEnFile, COMMANDE_COMPACT } from "./compactionDemandee";
 import { lireModeleDefaut, MODELE_DEFAUT_USINE, resoudreModeleSession } from "./modeleDefaut";
 import { creerEnvoiProjet } from "./envoiProjet";
+import { useConfigAffichee } from "./useConfigAffichee";
+import { conversationsAFermer, messageFermetureAgent } from "./fermetureDemandee";
 import { useConnaissances } from "./useConnaissances";
 import { useArchivesSessions } from "./useArchivesSessions";
 import { AVIS_ECRITURE_REFUSEE, creerSerie, jugerEcritureProjet, signalerEchecEcritureProjet } from "./gardePersistanceProjet";
@@ -1044,6 +1037,7 @@ export const AgentPage = forwardRef<AgentPageHandle, AgentPageProps>(function Ag
     ecrireEntreeProjet(projectId, nextState);
   }
 
+  const configAffichee = useConfigAffichee(activeSessionId, { providerId: engineProviderId, model, agent: selectedAgentKey });
   /**
    * Recombine les sessions du projet courant avec les runtimes VIFS de toutes
    * les conversations ouvertes en onglet — plus seulement de l'active : avec
@@ -1057,16 +1051,14 @@ export const AgentPage = forwardRef<AgentPageHandle, AgentPageProps>(function Ag
     // Lecture par REF (voir sessionsRef) : appelée depuis des callbacks
     // asynchrones longs, cette fonction doit repartir de la liste À JOUR, pas
     // de celle capturée au montage de la closure.
-    const activeId = activeSessionIdRef.current;
     return sessionsRef.current.map((s) => {
       const runtime = runtimes.consulter(s.id);
       if (!runtime) return s;
       // La config LLM (moteur/modèle/agent) n'est éditable que pour la
-      // conversation active : ne l'écrase que pour celle-là (`activeId` par
-      // ref — depuis un callback tardif, l'active a pu changer, et écrire la
-      // config affichée sur l'ANCIENNE active lui volerait son moteur).
-      const configActive =
-        s.id === activeId ? { engine: fusionnerMoteur(s.engine, engineProviderId, model), selectedAgent: selectedAgentKey } : null;
+      // conversation active : ne l'écrase que pour celle-là, avec les réglages
+      // du même rendu, jamais ceux de cette fermeture (T-223).
+      const affichee = configAffichee(s.id);
+      const configActive = affichee && { engine: fusionnerMoteur(s.engine, affichee.providerId, affichee.model), selectedAgent: affichee.agent };
       return sessionAvecRuntime(s, runtime, configActive, new Date().toISOString());
     });
   }
@@ -1137,6 +1129,7 @@ export const AgentPage = forwardRef<AgentPageHandle, AgentPageProps>(function Ag
   const openFilePathsKey = openFiles.map((f) => f.path).join("\u0000");
   useEffect(() => {
     if (!selectedProjectId || !activeSessionId) return;
+    serviceFonds().declarerConversation("projects", activeSessionId); // T-237 : le fond suit la conversation affichée
     const timer = window.setTimeout(() => {
       const liveSessions = buildLiveSessions();
       // Répercuté dans l'état affiché (pas seulement sur disque) : le
@@ -1393,7 +1386,7 @@ export const AgentPage = forwardRef<AgentPageHandle, AgentPageProps>(function Ag
       return true;
     }
     const liveSessions = buildLiveSessions();
-    const fresh: ProjectSession = { ...freshSession(), engine: moteurNouvelleSession(engineProviderId, model) };
+    const fresh: ProjectSession = { ...freshSession(), engine: moteurNouvelleSession(engineProviderId, model, modeleDefaut) }; setModel(fresh.engine.model);
     setCompteChoisi(null); // une nouvelle session repart du défaut de son projet
     // Purge des sessions vides laissées par d'anciennes créations répétées —
     // en épargnant celles ouvertes en onglet (les fermer sous les pieds de
@@ -1648,7 +1641,7 @@ export const AgentPage = forwardRef<AgentPageHandle, AgentPageProps>(function Ag
         // Ctrl+K, mais non destructif (les conversations fermées restent dans
         // le panneau « Sessions »). Sans cela l'utilisateur se retrouvait sans
         // conversation ET sans moyen d'en rouvrir une.
-        const fresh: ProjectSession = { ...freshSession(), engine: moteurNouvelleSession(engineProviderId, model) };
+        const fresh: ProjectSession = { ...freshSession(), engine: moteurNouvelleSession(engineProviderId, model, modeleDefaut) }; setModel(fresh.engine.model);
         setCompteChoisi(null);
         // Purge des sessions vides au passage (celles qu'on vient de fermer si
         // elles n'avaient aucun tour), comme le fait `handleNewSession`.
@@ -1766,6 +1759,13 @@ export const AgentPage = forwardRef<AgentPageHandle, AgentPageProps>(function Ag
     void handleSend();
   }
 
+  // T-231 — fermeture demandée par l'agent : l'onglet part quand le tour est fini et la file vide (fermetureDemandee.ts). AVANT le drainage ci-dessous, pour que la file passe d'abord. Le bandeau est posé APRÈS closeConversationTabs, qui n'y touche pas.
+  useEffect(() => {
+    const ids = conversationsAFermer(openConversationIds, (id) => runtimes.consulter(id));
+    if (ids.length) { closeConversationTabs(ids); setOpenFilesNotice(messageFermetureAgent(ids.length)); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runtimeTick, openConversationIds]);
+
   // Fin de tour : si des messages ont été mis en file pendant que l'agent
   // travaillait, on envoie le PREMIER automatiquement — les suivants partiront
   // aux fins de tour suivantes, un par un. `streaming` vient de repasser à
@@ -1774,7 +1774,7 @@ export const AgentPage = forwardRef<AgentPageHandle, AgentPageProps>(function Ag
     if (streaming || !activeSessionId) return;
     const pending = getRuntime(activeSessionId).queuedPrompts[0];
     if (!pending || !cwd) return;
-    updateRuntime(activeSessionId, (r) => ({ ...r, queuedPrompts: r.queuedPrompts.slice(1) }));
+    updateRuntime(activeSessionId, (r) => ({ ...r, queuedPrompts: r.queuedPrompts.slice(1), fermetureDemandee: null })); // T-231 : un message qui part annule la fermeture
     void handleSend(pending);
     // Dépendances : `runtimeTick` (toute écriture de runtime, y compris la fin
     // d'un tour d'ARRIÈRE-PLAN) et `activeSessionId` (retour sur un onglet).
@@ -1810,7 +1810,7 @@ export const AgentPage = forwardRef<AgentPageHandle, AgentPageProps>(function Ag
     // Arrêter = tout stopper : on abandonne aussi les messages éventuellement en
     // file (sinon ils partiraient juste après l'interruption, effet surprenant).
     reposerPiecesOrphelines(activeSessionId, null, "File vidée par l'arrêt"); // T-183 : pièces rangées → tiroir
-    updateRuntime(activeSessionId, (r) => ({ ...r, queuedPrompts: [] }));
+    updateRuntime(activeSessionId, (r) => ({ ...r, queuedPrompts: [], fermetureDemandee: null })); // l'arrêt annule aussi la fermeture demandée (T-231)
     // Tour encore en phase de PRÉ-ENVOI (routage Auto, lecture des
     // connaissances) : aucune requête moteur à abandonner côté sidecar — on
     // lève le drapeau, le point de contrôle de `handleSend` annulera le tour

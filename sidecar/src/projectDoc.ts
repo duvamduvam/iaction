@@ -122,6 +122,12 @@ capacité — sans jamais avoir besoin de lire le code source d'iaction.
   \`rapports/2026-08-10.md\`. Un \`~/…\`, un \`/home/…\` hors projet ou un chemin
   d'un autre dépôt ne s'ouvrira jamais : le donner en texte simple, JAMAIS en
   \`code\` inline, pour ne pas promettre un lien mort.
+- **Montrer une image dans la réponse** : \`![légende](chemin)\` l'affiche dans
+  la transcription (PNG, JPEG, GIF, WebP, SVG, BMP). Chemin relatif à la
+  racine du projet, absolu sous le dossier personnel ou dans le dossier
+  temporaire, ou URL \`https://\`. Utile pour une capture, un graphique ou un
+  schéma produit pendant le tour : l'enregistrer en image dans le projet, puis
+  l'insérer — plutôt que de seulement citer le fichier.
 - Hors recopie demandée par l'utilisateur, la seule écriture hors projet
   prévue par le contrat est le manifeste de tâche planifiée (ci-dessous).
 

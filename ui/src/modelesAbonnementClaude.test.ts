@@ -22,7 +22,7 @@ import {
 describe("modèles de l'abonnement Claude", () => {
   it("connaît l'Opus courant", () => {
     // Cet id-ci est vérifié nommément : son absence est le bug d'origine.
-    expect(IDS_ABONNEMENT_CLAUDE).toContain("claude-opus-5-5");
+    expect(IDS_ABONNEMENT_CLAUDE).toContain("claude-opus-5-6");
   });
 
   it("n'a pas de doublon", () => {
@@ -73,8 +73,8 @@ describe("modèles de l'abonnement Claude", () => {
 
 describe("niveaux d'effort", () => {
   it("offre les cinq niveaux aux modèles qui raisonnent", () => {
-    expect(effortsPour("claude-opus-5-5")).toEqual(["low", "medium", "high", "xhigh", "max"]);
-    expect(effortsPour("claude-sonnet-5-5")).toEqual(NIVEAUX_EFFORT);
+    expect(effortsPour("claude-opus-5-6")).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(effortsPour("claude-sonnet-5-6")).toEqual(NIVEAUX_EFFORT);
     // Haiku 5.5 raisonne, contrairement à Haiku 4.5.
     expect(effortsPour("claude-haiku-5-5")).toEqual(NIVEAUX_EFFORT);
   });
@@ -90,6 +90,7 @@ describe("niveaux d'effort", () => {
 describe("T-213 — modèles sortis du sélecteur mais encore servis", () => {
   it("un fil épinglé sur un modèle hérité garde ses niveaux d'effort", () => {
     expect(effortsPour("claude-fable-5-1")).toEqual(NIVEAUX_EFFORT);
+    expect(effortsPour("claude-opus-5-5")).toEqual(NIVEAUX_EFFORT);
     expect(effortsPour("claude-opus-5")).toEqual(NIVEAUX_EFFORT);
     expect(effortsPour("claude-sonnet-5")).toEqual(NIVEAUX_EFFORT);
   });

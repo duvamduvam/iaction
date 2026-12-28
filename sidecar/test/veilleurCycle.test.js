@@ -14,7 +14,7 @@
 
 import { assert, fail, moduleCompile } from "./harness.mjs";
 
-const { uneReleve, estNomMessage, CORPS_INTERROMPU } = await import(moduleCompile("veilleurCycle.js"));
+const { uneReleve, estNomMessage, CORPS_INTERROMPU, ordreDArrivee } = await import(moduleCompile("veilleurCycle.js"));
 const { serialiserMessage, lireMessage } = await import(moduleCompile("veilleurMessage.js"));
 
 let ok = 0;
@@ -136,6 +136,29 @@ const config = { expediteurs: ["maison"], plafonds };
 
 const msg = (over = {}) =>
   serialiserMessage({ fil: "f1", id: "m1", type: "demande", profondeur: 0, corps: "publie", ...over });
+
+await cas("T-243 : ordre d'arrivée, pas ordre de la liste", async () => {
+  const noms = (l) => ordreDArrivee(l).map((f) => f.nom).join(",");
+  assert(
+    noms([
+      { nom: "c", de: "x", deposeLe: 30 },
+      { nom: "a", de: "x", deposeLe: "2026-12-09T10:00:00Z" },
+      { nom: "sans", de: "x" },
+      { nom: "b", de: "x", deposeLe: Date.parse("2026-12-09T10:00:05Z") },
+      { nom: "d", de: "x", deposeLe: "40" },
+    ]) === "c,d,a,b,sans",
+    "tri par date de dépôt, les non datés à la fin",
+  );
+  assert(noms([{ nom: "z", de: "x" }, { nom: "y", de: "x" }]) === "z,y", "sans date : ordre de la liste gardé");
+  // De bout en bout : la relève traite la plus ancienne d'abord.
+  const boite = fausseBoite({
+    "msg-zz.md": { de: "maison", contenu: msg({ id: "tard" }), deposeLe: 200 },
+    "msg-aa.md": { de: "maison", contenu: msg({ id: "tot" }), deposeLe: 100 },
+  });
+  const vus = [];
+  await uneReleve({ boite, lancer: async (m) => (vus.push(m.id), { corps: "ok", coutUsd: 0 }), etat: fauxEtat(), journal: silence, config, nouvelId });
+  assert(vus.join(",") === "tot,tard", `ordre de traitement : ${vus.join(",")}`);
+});
 
 await cas("exécution nominale : réponse déposée puis message supprimé", async () => {
   const boite = fausseBoite({ "msg-m1.md": { de: "maison", contenu: msg() } });
@@ -466,6 +489,84 @@ await cas("estNomMessage", async () => {
   assert(estNomMessage("msg-ab12.md"), "msg valide");
   assert(!estNomMessage("rapport.json"), "pièce ignorée");
   assert(!estNomMessage("autre.md"), "sans préfixe msg-");
+});
+
+/** Historique en mémoire : mêmes appels que `creerHistorique().noter`. */
+const fauxHistorique = (casser = false) => {
+  const notes = [];
+  return { notes, chemin: "", noter: async (e) => (casser ? Promise.resolve() : void notes.push(e)) };
+};
+
+await cas("T-232 historique : recu puis termine, texte de la demande et de la réponse partie", async () => {
+  const boite = fausseBoite({ "msg-m1.md": { de: "maison", contenu: msg({ corps: "Publie le site\ndétails" }) } });
+  const historique = fauxHistorique();
+  await uneReleve({ boite, lancer: async () => ({ corps: "site publié", coutUsd: 0.2 }), etat: fauxEtat(), journal: silence, config, nouvelId, historique });
+  assert(historique.notes.map((n) => `${n.etape}:${n.statut ?? ""}`).join() === "recu:,termine:repondu", JSON.stringify(historique.notes.map((n) => n.etape)));
+  const [recu, termine] = historique.notes;
+  assert(recu.id === "m1" && recu.fil === "f1" && recu.de === "maison" && recu.texte === "Publie le site\ndétails" && recu.demande === recu.texte, "recu : le texte de la demande");
+  assert(termine.texte === "site publié" && termine.coutUsd === 0.2, "termine : texte de la réponse et coût");
+});
+
+await cas("T-232 historique : réponse retenue pour secret = le texte de remplacement, jamais le secret", async () => {
+  const boite = fausseBoite({ "msg-m1.md": { de: "maison", contenu: msg() } });
+  const historique = fauxHistorique();
+  await uneReleve({
+    boite, lancer: async () => ({ corps: "jeton : VALEUR-DU-COFFRE-123456", coutUsd: 0.1 }), etat: fauxEtat(), journal: silence, config, nouvelId, historique,
+    valeursSecretes: async () => ["VALEUR-DU-COFFRE-123456"],
+  });
+  const termine = historique.notes.find((n) => n.etape === "termine");
+  const depose = lireMessage(boite.actions.find((a) => a.type === "deposer").contenu).message.corps;
+  assert(termine.statut === "retenu" && termine.texte === depose && !JSON.stringify(historique.notes).includes("VALEUR-DU-COFFRE"), `termine : ${JSON.stringify(termine)}`);
+});
+
+await cas("T-232 historique : ce qui part = corps final (ligne de suspension, interruption) ; non déposé = non-depose", async () => {
+  const boite = fausseBoite({ "msg-m1.md": { de: "maison", contenu: msg() } });
+  const historique = fauxHistorique();
+  await uneReleve({ boite, lancer: async () => ({ corps: "fait", coutUsd: 7.5 }), etat: fauxEtat(), journal: silence, config, nouvelId, historique });
+  const t1 = historique.notes.find((n) => n.etape === "termine");
+  const depose = lireMessage(boite.actions.find((a) => a.type === "deposer").contenu).message.corps;
+  assert(t1.statut === "suspendu" && t1.texte === depose && t1.texte.includes("suspendu"), `suspension : ${JSON.stringify(t1)}`);
+
+  const boiteI = fausseBoite({ "msg-m1.md": { de: "maison", contenu: msg() } });
+  const hI = fauxHistorique();
+  await uneReleve({ boite: boiteI, lancer: async () => ({ corps: "Délai dépassé", coutUsd: 0.1, interrompu: true }), etat: fauxEtat(), journal: silence, config, nouvelId, historique: hI });
+  assert(hI.notes.find((n) => n.etape === "termine").statut === "interrompu", "interrompu");
+
+  const boite2 = fausseBoite({ "msg-m1.md": { de: "maison", contenu: msg() } });
+  const h3 = fauxHistorique();
+  boite2.deposer = async () => {
+    throw new Error("réseau coupé");
+  };
+  await uneReleve({ boite: boite2, lancer: async () => ({ corps: "ok", coutUsd: 0.1 }), etat: fauxEtat(), journal: silence, config, nouvelId, historique: h3 });
+  assert(h3.notes.find((n) => n.etape === "termine").statut === "non-depose", "dépôt en échec : non-depose");
+});
+
+await cas("T-232 historique : demande refusée (profondeur) = recu puis termine refuse ; message ignoré = rien", async () => {
+  const boite = fausseBoite({
+    "msg-m1.md": { de: "maison", contenu: msg({ profondeur: 9 }) },
+    "msg-r1.md": { de: "maison", contenu: msg({ id: "r1", type: "reponse", enReponseA: "x" }) },
+  });
+  const historique = fauxHistorique();
+  await uneReleve({ boite, lancer: async () => assert(false, "aucun tour"), etat: fauxEtat(), journal: silence, config, nouvelId, historique });
+  assert(historique.notes.map((n) => `${n.etape}:${n.id}`).join() === "recu:m1,termine:m1", JSON.stringify(historique.notes.map((n) => `${n.etape}:${n.id}`)));
+  assert(historique.notes[1].statut === "refuse" && historique.notes[1].texte.startsWith("Demande non traitée"), "refus noté");
+});
+
+await cas("T-232 historique : un historique qui ne note rien (écriture impossible) ne bloque ni la réponse ni la suppression", async () => {
+  const boite = fausseBoite({ "msg-m1.md": { de: "maison", contenu: msg() } });
+  const historique = fauxHistorique(true);
+  const bilan = await uneReleve({ boite, lancer: async () => ({ corps: "ok", coutUsd: 0.1 }), etat: fauxEtat(), journal: silence, config, nouvelId, historique });
+  assert(bilan.traites.length === 1 && boite.actions.map((a) => a.type).join() === "deposer,supprimer", "réponse déposée et message retiré");
+});
+
+await cas("T-232 historique : tour interrompu avant sa réponse (reprise) noté sans refaire l'objet", async () => {
+  const boite = fausseBoite({ "msg-m1.md": { de: "maison", contenu: msg() } });
+  const etat = fauxEtat();
+  await etat.marquerEnCours({ id: "m1", nom: "msg-m1.md", de: "maison", fil: "f1", profondeur: 0 });
+  const historique = fauxHistorique();
+  await uneReleve({ boite, lancer: async () => assert(false, "jamais rejoué"), etat, journal: silence, config, nouvelId, historique });
+  const n = historique.notes.find((x) => x.etape === "termine");
+  assert(n && n.statut === "interrompu-repris" && n.texte === CORPS_INTERROMPU && n.id === "m1" && n.fil === "f1", JSON.stringify(historique.notes));
 });
 
 console.log(`veilleurCycle : ${ok} cas OK`);

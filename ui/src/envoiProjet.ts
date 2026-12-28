@@ -356,6 +356,7 @@ export function creerEnvoiProjet(deps: DepsEnvoiProjet): {
         },
         // T-216 — comme le bouton « Compacter » pendant un tour : « /compact » en file (une fois), avis sur la bulle.
         onCompactionDemandee: (raison) => updateRuntime(convId, (r) => avecCompactionDemandee(r, target.id, raison)),
+        onFermetureDemandee: (raison) => updateRuntime(convId, (r) => ({ ...r, fermetureDemandee: raison })), // T-231 — fermée par AgentPage quand le tour a rendu la main
         onReveilDemande: (demande) => traiterReveilDemande(demande, convId, compte, updateRuntime), // T-219 — l'agent arme le réveil ⏰
       },
     );
@@ -391,6 +392,7 @@ export function creerEnvoiProjet(deps: DepsEnvoiProjet): {
         // orchestration (jusqu'au 2026-08-07 le champ n'était transmis à
         // personne, donc purement décoratif).
         tools: selectedAgent?.tools ?? null,
+        interactive: true, // T-235 : page Projets, un humain répond aux questions (outil ask_user)
         meta,
       },
       {

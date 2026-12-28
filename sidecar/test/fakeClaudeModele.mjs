@@ -3,6 +3,7 @@
 // Le prompt du tour est un JSON décrivant le scénario :
 //   { "appels": [{ modele, effort?, raison }, ...],  // appels de l'outil, dans l'ordre
 //     "compacter": [{ raison }, ...],                 // T-216 : appels de l'outil `compacter`
+//     "fermer_conversation": [{ raison }, ...],       // T-231 : appels de l'outil `fermer_conversation`
 //     "reveil": [{ heures, surResetQuota, prompts, raison }, ...],  // T-219 : appels de `programmer_reveil`
 //     "echec": "setModel" | "applyFlagSettings",      // fait lever le faux SDK
 //     "attente": true }                                // garde le tour ouvert jusqu'à un 2e message
@@ -60,6 +61,11 @@ export function fakeQuery({ prompt, options }) {
       const handler = outils.compacter;
       resultatsCompacter.push(handler ? await handler(appel) : { absent: true });
     }
+    const resultatsFermer = [];
+    for (const appel of scenario.fermer_conversation ?? []) {
+      const handler = outils.fermer_conversation;
+      resultatsFermer.push(handler ? await handler(appel) : { absent: true });
+    }
     const resultatsReveil = [];
     for (const appel of scenario.reveil ?? []) {
       const handler = outils.programmer_reveil;
@@ -81,6 +87,7 @@ export function fakeQuery({ prompt, options }) {
         outils: Object.keys(outils),
         resultats,
         resultatsCompacter,
+        resultatsFermer,
         resultatsReveil,
         disallowedTools: options?.disallowedTools ?? null,
         recus,

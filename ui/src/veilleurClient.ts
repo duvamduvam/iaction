@@ -145,5 +145,12 @@ export function ecouterVeilleur(cb: (s: StatutVeilleur) => void): () => void {
   });
 }
 
+/** La config a été modifiée hors du formulaire (outil `veilleur_configurer`, T-242) ; renvoie le désabonnement. */
+export function ecouterConfigModifiee(cb: () => void): () => void {
+  return ecouterEvenement("veilleur", (data) => {
+    if (data.configModifiee === true) cb();
+  });
+}
+
 /** Demande d'ouvrir la section « Veilleur » de la page Projets (clic sur l'indicateur d'en-tête). */
 export const EVENEMENT_OUVRIR_SECTION = "iaction:veilleur:ouvrir";

@@ -73,6 +73,14 @@ function verifier(intitule, condition, detail = "") {
   verifier("rien d'autre n'est inventé", ids.length === 2, JSON.stringify(ids));
 }
 
+// ── extraireIdsBinaire — chaînes collées (T-264, SDK 0.3.354) ──────────────
+{
+  const texte = "claude-sonnet-5-6original\nclaude-haiku-5-5us\nclaude-sonnet-4-5claude-opus-5-6claude-opus-4-8\nclaude-opus-4-20250514effort";
+  const ids = extraireIdsBinaire(Buffer.from(texte, "latin1"));
+  const attendus = ["claude-haiku-5-5", "claude-opus-4-8", "claude-opus-5-6", "claude-sonnet-4-5", "claude-sonnet-5-6"];
+  verifier("les ids collés à leur voisin sont lus, l'id daté reste écarté", JSON.stringify(ids) === JSON.stringify(attendus), JSON.stringify(ids));
+}
+
 // ── lireIdsListe — extraction simple par regex ─────────────────────────────
 {
   const source = `

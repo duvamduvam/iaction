@@ -2,7 +2,7 @@
  * Section « Veilleur » de la barre latérale de la page Projets (T-227,
  * docs/etude-veilleur-relais.md) : état du veilleur du poste, et
  * configuration de celui du projet ouvert (`.iaction/veilleur.json`, écrit par
- * le sidecar, jamais par un agent).
+ * le sidecar ; un agent passe par l'outil `veilleur_configurer`, T-242).
  *
  * Composant mince : la logique est dans veilleurFormulaire.ts (testée), les
  * appels dans veilleurClient.ts. Toute erreur s'affiche sous le formulaire,
@@ -11,11 +11,12 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { SidebarSection } from "./SidebarSection";
-import { IDS_ABONNEMENT_CLAUDE, NIVEAUX_EFFORT } from "./modelesAbonnementClaude";
+import { FAMILLES_COURANTES, IDS_ABONNEMENT_CLAUDE, NIVEAUX_EFFORT } from "./modelesAbonnementClaude";
 import { agentsList } from "./orchestrationClient";
 import { useStatutVeilleur } from "./useStatutVeilleur";
 import {
   EVENEMENT_OUVRIR_SECTION,
+  ecouterConfigModifiee,
   veilleurActiver,
   veilleurConfigurer,
   veilleurDesactiver,
@@ -77,6 +78,9 @@ export function VeilleurSection({ cwd }: Readonly<{ cwd: string }>) {
   // Remonter la section la rouvre (SidebarSection relit sa préférence au montage).
   const [revision, setRevision] = useState(0);
   const racine = useRef<HTMLDivElement>(null);
+  // Config modifiée par un agent : relue, sinon un enregistrement du formulaire l'écraserait.
+  const [relecture, setRelecture] = useState(0);
+  useEffect(() => ecouterConfigModifiee(() => setRelecture((r) => r + 1)), []);
 
   useEffect(() => {
     const ouvrir = () => {
@@ -137,7 +141,7 @@ export function VeilleurSection({ cwd }: Readonly<{ cwd: string }>) {
     return () => {
       vivant = false;
     };
-  }, [cwd]);
+  }, [cwd, relecture]);
 
   const maj = (patch: Partial<FormulaireVeilleur>) => setF((x) => ({ ...x, ...patch }));
 
@@ -260,11 +264,18 @@ export function VeilleurSection({ cwd }: Readonly<{ cwd: string }>) {
                 <label>
                   Modèle
                   <select value={f.modele} onChange={(e) => maj({ modele: e.target.value })}>
-                    {[...new Set([f.modele, ...IDS_ABONNEMENT_CLAUDE])].map((id) => (
-                      <option key={id} value={id}>
-                        {id}
+                    {FAMILLES_COURANTES.map(({ valeur, libelle }) => (
+                      <option key={valeur} value={valeur}>
+                        {libelle}
                       </option>
                     ))}
+                    {[...new Set([f.modele, ...IDS_ABONNEMENT_CLAUDE])]
+                      .filter((id) => !FAMILLES_COURANTES.some((x) => x.valeur === id))
+                      .map((id) => (
+                        <option key={id} value={id}>
+                          {id} (figé)
+                        </option>
+                      ))}
                   </select>
                 </label>
               </div>

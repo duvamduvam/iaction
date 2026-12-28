@@ -26,6 +26,13 @@ export interface NoticeReveil {
   label: string;
   /** Instant ISO où la notice a été posée — même forme que les autres notices non bloquantes. */
   at: string;
+  /** T-226 — réveil que la notice annonce : elle part avec lui s'il est modifié ou supprimé. */
+  reveilId?: string;
+}
+
+/** La notice, sauf si elle annonce le réveil `id`. */
+function noticeSans(notice: NoticeReveil | null, id: string): NoticeReveil | null {
+  return notice?.reveilId === id ? null : notice;
 }
 
 /**
@@ -167,12 +174,13 @@ export function gererReveils<R extends RuntimeAvecReveil>(
         reveils: r.reveils.some((x) => x.id === reveil.id)
           ? r.reveils.map((x) => (x.id === reveil.id ? reveil : x))
           : [...r.reveils, reveil],
+        reveilNotice: noticeSans(r.reveilNotice, reveil.id),
       }));
       persister();
     },
     supprimer(id: string) {
       if (!convId) return;
-      depot.ecrire(convId, (r) => ({ ...r, reveils: r.reveils.filter((x) => x.id !== id) }));
+      depot.ecrire(convId, (r) => ({ ...r, reveils: r.reveils.filter((x) => x.id !== id), reveilNotice: noticeSans(r.reveilNotice, id) }));
       persister();
     },
   };

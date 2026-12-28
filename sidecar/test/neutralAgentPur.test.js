@@ -10,6 +10,7 @@
  */
 
 import path from "node:path";
+import os from "node:os";
 
 import { lancer, assert, moduleCompile } from "./harness.mjs";
 
@@ -60,6 +61,19 @@ async function testResolveSafePath() {
   assert(detour.ok === true && detour.abs === path.join(cwd, "autre.ts"),
     "un .. qui reste DANS le projet est accepté après résolution");
   console.log("OK: resolveSafePath — remontée, absolu, frère préfixé");
+
+  // T-234 — mode Autonome (libre) : hors projet accepté, `~` développé.
+  const hors = resolveSafePath(cwd, path.join(path.sep, "ailleurs", "f.py"), true);
+  // `path.resolve` : sous Windows, la racine prend la lettre du lecteur de `cwd`.
+  assert(hors.ok === true && hors.abs === path.resolve(cwd, path.join(path.sep, "ailleurs", "f.py")),
+    "mode libre : un absolu hors projet est accepté");
+  const tilde = resolveSafePath(cwd, "~/x/y.py", true);
+  assert(tilde.ok === true && tilde.abs === path.join(os.homedir(), "x", "y.py"),
+    "mode libre : ~ est développé vers le dossier personnel");
+  assert(resolveSafePath(cwd, "~/x/y.py").ok === true &&
+    resolveSafePath(cwd, "~/x/y.py").abs === path.join(cwd, "~", "x", "y.py"),
+    "hors mode libre : ~ reste un nom de dossier relatif au projet");
+  console.log("OK: resolveSafePath — mode libre (T-234)");
 }
 
 async function testResolveAllowedTools() {

@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import {
   PROFILS_CONNUS,
   bodyExtrasRecevable,
+  completerTraitsConnus,
   construireTraits,
   nettoyerTraits,
 } from "./providerTraits";
@@ -128,5 +129,23 @@ describe("PROFILS_CONNUS", () => {
     for (const profil of PROFILS_CONNUS) {
       if (profil.traits) expect(nettoyerTraits(profil.traits)).toEqual(profil.traits);
     }
+  });
+});
+
+describe("completerTraitsConnus (T-262)", () => {
+  const swiftask = { id: "swiftask", baseUrl: "https://graphql.swiftask.ai/v1/" };
+
+  it("un fournisseur d'avant R8, à l'adresse d'un profil connu, reçoit ses traits", () => {
+    const { fournisseurs, completes } = completerTraitsConnus([swiftask]);
+    expect(completes).toEqual(["swiftask"]);
+    expect(fournisseurs[0]).toEqual({ ...swiftask, traits: PROFILS_CONNUS[0].traits });
+  });
+
+  it("des traits déjà posés et une adresse inconnue ne sont pas touchés", () => {
+    const liste = [
+      { ...swiftask, traits: { billing: "free" as const } },
+      { id: "autre", baseUrl: "https://exemple.test/v1" },
+    ];
+    expect(completerTraitsConnus(liste)).toEqual({ fournisseurs: liste, completes: [] });
   });
 });

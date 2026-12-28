@@ -79,7 +79,7 @@ export function sanitizeLimit(value: unknown): number {
 }
 
 /** Normalisation de comparaison : minuscules, sans accents (« daw » trouve « DAW »). */
-function fold(text: string): string {
+export function fold(text: string): string {
   return text
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")

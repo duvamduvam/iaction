@@ -105,6 +105,30 @@ Un agent sélectionné dans une session suit le compte de cette session : c'est 
 séparation qui compte. La mention « les agents restent sur `perso` » ne vise que les
 tâches de fond.
 
+## Compte perso désactivé (interrupteur provisoire, T-251)
+
+Réglage du poste : `comptesClaude.persoDesactive: true` à la racine de `config.json`
+(absent ou `false` = comportement décrit plus haut, inchangé). Sans écran de réglage,
+il s'édite dans la config et survit à ses réécritures par l'application.
+
+- **Redirection au plus bas** : dans le sidecar, `perso` (explicite ou implicite)
+  devient `teams` à la résolution du compte (`resoudreCompte`, `compteDemande`,
+  `envCompte`, lecture des fenêtres du débord). Tout ce qui partait sur perso sans
+  le dire — tâches de fond, titres, menu « / », sondes, routage Auto et débord,
+  veilleur — part donc sur Teams, sans toucher à chaque site.
+- **Aucun repli sur perso** : Teams absent ou déconnecté = tour refusé avec la
+  commande de connexion, comme pour un choix explicite.
+- `claude.comptes` ne liste plus `perso` ; l'interface n'offre que « Claude Teams »,
+  qui devient le compte résolu de toute session (choix explicite `perso` d'une session
+  ancienne compris). Auto reste proposé : sous l'interrupteur il est servi par Teams.
+- Les tours sont comptés sous `teams` (`metaAvecCompte` reçoit le compte effectif).
+  L'historique n'est pas réécrit : les lignes anciennes restent `perso`.
+- Le veilleur : sa config garde la valeur `perso`, le compte effectif est Teams ; le
+  journal et l'historique du veilleur notent le compte effectif. L'interdiction
+  « jamais Teams » est levée tant que l'interrupteur est actif (décision de David du
+  2026-12-14).
+- Relever l'interrupteur rend exactement le comportement d'avant.
+
 ## Sondes
 
 Chaque compte disponible est sondé à sa cadence, qu'il soit affiché ou non. Le

@@ -129,7 +129,12 @@ describe("le compte vit dans la session, jamais recopié depuis l'affichage", ()
   });
 
   it("une nouvelle session repart du défaut de son projet : pas de compte hérité", () => {
-    expect(moteurNouvelleSession(null, "m")).toEqual({ providerId: null, model: "m" });
+    expect(moteurNouvelleSession(null, "m", "m")).toEqual({ providerId: null, model: "m" });
+  });
+
+  it("T-266 — une nouvelle session prend le modèle par défaut, pas celui de la conversation affichée", () => {
+    expect(moteurNouvelleSession(null, "claude-opus-5-5", "claude-opus-5-6").model).toBe("claude-opus-5-6");
+    expect(moteurNouvelleSession("mistral", "mistral-large", "claude-opus-5-6").model).toBe("mistral-large");
   });
 });
 
@@ -155,6 +160,7 @@ describe("câblage des pages (garde-fous de source)", () => {
   it("une nouvelle session remet le choix de compte à null (Projets et Chat)", () => {
     const agent = lire("AgentPage.tsx");
     expect(agent.match(/moteurNouvelleSession\(/g)?.length).toBe(2); // les deux sites de création
+    expect(agent.match(/setModel\(fresh\.engine\.model\)/g)?.length).toBe(2); // T-266 : l'affichage suit
     expect(agent.match(/setCompteChoisi\(null\)/g)?.length).toBeGreaterThanOrEqual(3);
     expect(lire("ChatPage.tsx").match(/setCompteChoisi\(null\)/g)?.length).toBe(2);
   });

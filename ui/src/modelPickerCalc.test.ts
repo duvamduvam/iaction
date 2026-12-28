@@ -41,6 +41,35 @@ describe("editeurDe", () => {
     expect(editeurDe("llama3")).toBe("");
     expect(editeurDe("/orphelin")).toBe("");
   });
+
+  it("déduit l'éditeur d'un slug nu (catalogue Swiftask)", () => {
+    expect(editeurDe("claude-opus-5.5")).toBe("anthropic");
+    expect(editeurDe("claude-haiku-5.5-eu")).toBe("anthropic");
+    expect(editeurDe("gpt-6.1-terra")).toBe("openai");
+    expect(editeurDe("o3")).toBe("openai");
+    expect(editeurDe("o4-mini")).toBe("openai");
+    expect(editeurDe("gemini-4-carbon-eu")).toBe("google");
+    expect(editeurDe("qwen3.6-plus")).toBe("qwen");
+    expect(editeurDe("kimi-k2.6")).toBe("moonshotai");
+    expect(editeurDe("grok-4.7")).toBe("x-ai");
+    expect(editeurDe("glm-5.3")).toBe("z-ai");
+    expect(editeurDe("mistral-large-4")).toBe("mistralai");
+    expect(editeurDe("magistral-medium-latest")).toBe("mistralai");
+  });
+
+  it("un hébergeur en préfixe cède à l'éditeur du modèle hébergé", () => {
+    expect(editeurDe("bedrock-claude-sonnet-4-6")).toBe("anthropic");
+    expect(editeurDe("scaleway-glm-5.3")).toBe("z-ai");
+    expect(editeurDe("mistral-deepseek-v4.1-flash")).toBe("deepseek");
+    expect(editeurDe("scaleway-gpt-oss-120b")).toBe("openai");
+  });
+
+  it("une famille n'est reconnue qu'en tête de mot", () => {
+    expect(editeurDe("orca-mini")).toBe("");
+    expect(editeurDe("claudette")).toBe("");
+    expect(editeurDe("swiftask")).toBe("");
+    expect(editeurDe("perplexitypro")).toBe("");
+  });
 });
 
 describe("baseDeVariante / suffixeVariante", () => {

@@ -35,10 +35,19 @@ export const CHANGER_MODELE_TOOL_NAME = "mcp__studio__changer_modele";
  */
 export const MODELES_CHANGEABLES = [
   "claude-fable-5-2",
-  "claude-opus-5-5",
-  "claude-sonnet-5-5",
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
   "claude-haiku-5-5",
 ] as const;
+
+/**
+ * T-265 — « opus », « sonnet »… = le modèle courant de cette famille, lu dans
+ * la liste au moment du tour : un réglage enregistré suit les mises à jour. Un
+ * identifiant complet est rendu tel quel.
+ */
+export function modeleCourant(choix: string): string {
+  return MODELES_CHANGEABLES.find((id) => id.startsWith(`claude-${choix}-`)) ?? choix;
+}
 
 /** Charge utile du chunk `model_change` (voir docs/protocol.md). */
 export interface ChangementModele {

@@ -25,7 +25,7 @@ import type { ModelChangeData } from "./protocole";
 
 const CHUNK: ModelChangeData = {
   from: "claude-fable-5-1",
-  to: "claude-opus-5-5",
+  to: "claude-opus-5-6",
   effortFrom: "high",
   effortTo: "medium",
   raison: "Travail courant : la spec est fermée",
@@ -40,7 +40,7 @@ describe("réception du chunk model_change", () => {
     const avant: ChoixModele = { model: "claude-fable-5-1", effort: "high" };
     const apres = choixApresChangement(changement!);
     expect(avant).toEqual({ model: "claude-fable-5-1", effort: "high" });
-    expect(apres).toEqual({ model: "claude-opus-5-5", effort: "medium" });
+    expect(apres).toEqual({ model: "claude-opus-5-6", effort: "medium" });
   });
 
   it("effort inchangé par l'agent ⇒ le sélecteur garde le sien", () => {
@@ -49,8 +49,8 @@ describe("réception du chunk model_change", () => {
   });
 
   it("modèle d'avant inconnu du sidecar ⇒ repli sur le modèle envoyé au départ du tour", () => {
-    const changement = changementDepuisChunk({ ...CHUNK, from: null }, "claude-sonnet-5-5");
-    expect(changement?.from).toBe("claude-sonnet-5-5");
+    const changement = changementDepuisChunk({ ...CHUNK, from: null }, "claude-sonnet-5-6");
+    expect(changement?.from).toBe("claude-sonnet-5-6");
   });
 
   it("aucun modèle d'avant connu nulle part ⇒ pas de bandeau (Annuler n'aurait rien à remettre)", () => {
@@ -74,7 +74,7 @@ describe("Annuler", () => {
   it("remet modèle ET effort d'avant dans les sélecteurs", () => {
     const changement = changementDepuisChunk(CHUNK, null)!;
     const apresReception = choixApresChangement(changement);
-    expect(apresReception).toEqual({ model: "claude-opus-5-5", effort: "medium" });
+    expect(apresReception).toEqual({ model: "claude-opus-5-6", effort: "medium" });
     expect(choixApresAnnulation(changement)).toEqual({ model: "claude-fable-5-1", effort: "high" });
   });
 
@@ -100,8 +100,8 @@ describe("Annuler", () => {
 });
 
 describe("libellés du bandeau", () => {
-  it("modèle : « Opus 5.5 », « Fable 5.1 », identifiant inconnu tel quel", () => {
-    expect(libelleModele("claude-opus-5-5")).toBe("Opus 5.5");
+  it("modèle : « Opus 5.6 », « Fable 5.1 », identifiant inconnu tel quel", () => {
+    expect(libelleModele("claude-opus-5-6")).toBe("Opus 5.6");
     expect(libelleModele("claude-fable-5-1")).toBe("Fable 5.1");
     expect(libelleModele("claude-haiku-5-5")).toBe("Haiku 5.5");
     expect(libelleModele("gpt-5")).toBe("gpt-5");
@@ -112,9 +112,9 @@ describe("libellés du bandeau", () => {
     expect(libelleEffort("")).toBe("par défaut");
   });
 
-  it("« L'agent est passé à Opus 5.5 · effort moyen — raison »", () => {
+  it("« L'agent est passé à Opus 5.6 · effort moyen — raison »", () => {
     const m = morceauxBandeau(changementDepuisChunk(CHUNK, null)!);
-    expect(m).toEqual({ modele: "Opus 5.5", effort: "effort moyen", raison: "Travail courant : la spec est fermée" });
+    expect(m).toEqual({ modele: "Opus 5.6", effort: "effort moyen", raison: "Travail courant : la spec est fermée" });
   });
 
   it("effort ni posé ni changé ⇒ pas de mention", () => {

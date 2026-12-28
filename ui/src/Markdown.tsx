@@ -41,6 +41,13 @@
  * toujours visible. Le texte vient du DOM (`textContent`), pas de `children` :
  * le `code` enfant est un élément React, parfois surchargé, et le DOM est
  * exactement ce que l'utilisateur voit.
+ *
+ * Images : `![légende](chemin)` affiche l'image dans la réponse. Une URL
+ * distante se charge telle quelle ; un fichier du disque (absolu, `~/…`, ou
+ * relatif à la racine du projet) passe par le protocole `asset` de Tauri,
+ * ouvert aux seuls fichiers image (voir imageLocale.ts et tauri.conf.json).
+ * Une image qui ne se charge pas laisse une mention lisible, jamais un cadre
+ * vide ; un clic l'ouvre dans l'application du système.
  */
 import {
   createContext,
@@ -55,9 +62,11 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
-import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps, type UrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { copierTexte } from "./copierTexte";
+import { cheminImageLocale, estSourceLocale } from "./imageLocale";
 import { useDossierPersonnel } from "./dossierPersonnel";
 import { ouvrirMenuReference } from "./menuReference";
 import { estReferenceCliquable, ouvrirLienExterne, type ForcageOuverture } from "./refFichier";
@@ -127,6 +136,56 @@ function MarkdownPre({ children }: Readonly<ComponentProps<"pre"> & ExtraProps>)
     </div>
   );
 }
+
+/** Racine du projet pour résoudre le chemin relatif d'une image ; `null` hors projet. */
+const CwdContext = createContext<string | null>(null);
+
+/** URL chargeable par la webview pour un fichier local ; `null` si la conversion est impossible (hors Tauri). */
+function urlAsset(chemin: string): string | null {
+  try {
+    return convertFileSrc(chemin);
+  } catch {
+    return null;
+  }
+}
+
+function MarkdownImage({ src, alt, title }: Readonly<ComponentProps<"img"> & ExtraProps>) {
+  const cwd = useContext(CwdContext);
+  const home = useDossierPersonnel();
+  const source = typeof src === "string" ? src : "";
+  const chemin = cheminImageLocale(source, cwd, home);
+  const url = chemin === null ? source : urlAsset(chemin);
+  // L'échec est rattaché à l'URL : une nouvelle source (réponse qui se complète) retente.
+  const [echecPour, setEchecPour] = useState<string | null>(null);
+  const cible = chemin ?? source;
+
+  if (!url || echecPour === url) {
+    return (
+      <span className="md__image-absente" title={cible}>
+        Image non affichée : {alt || cible}
+      </span>
+    );
+  }
+  return (
+    <img
+      className="md__image"
+      src={url}
+      alt={alt ?? ""}
+      title={title ?? cible}
+      loading="lazy"
+      onError={() => setEchecPour(url)}
+      onClick={() => {
+        ouvrirLienExterne(cible).catch(() => {
+          // best effort, comme les liens
+        });
+      }}
+    />
+  );
+}
+
+/** Garde intacts `file://` et `C:\…` pour les images (le défaut les viderait comme schémas inconnus). */
+const transformerUrl: UrlTransform = (url, key, node) =>
+  node.tagName === "img" && key === "src" && estSourceLocale(url) ? url : defaultUrlTransform(url);
 
 function flattenText(node: ReactNode): string {
   if (typeof node === "string") return node;
@@ -253,7 +312,7 @@ export function closeDanglingFence(content: string): string {
   return content + (content.endsWith("\n") ? "" : "\n") + open.char.repeat(open.len);
 }
 
-const baseComponents: Components = { a: MarkdownLink, table: MarkdownTable, pre: MarkdownPre };
+const baseComponents: Components = { a: MarkdownLink, table: MarkdownTable, pre: MarkdownPre, img: MarkdownImage };
 const componentsWithFileRef: Components = { ...baseComponents, code: MarkdownInlineCode };
 
 /**
@@ -286,11 +345,13 @@ export const Markdown = memo(function Markdown({
   );
   return (
     <FileRefContext.Provider value={valeur}>
-      <div className="md">
-        <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-          {content}
-        </ReactMarkdown>
-      </div>
+      <CwdContext.Provider value={cwd}>
+        <div className="md">
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={transformerUrl}>
+            {content}
+          </ReactMarkdown>
+        </div>
+      </CwdContext.Provider>
     </FileRefContext.Provider>
   );
 });

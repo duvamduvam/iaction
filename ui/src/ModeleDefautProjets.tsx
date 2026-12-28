@@ -11,8 +11,8 @@
  * testée) ; ici, du DOM et un enregistrement.
  */
 import { useEffect, useState } from "react";
-import { ecrireModeleDefaut, lireModeleDefaut, MODELE_DEFAUT_USINE, normaliserModeleDefaut } from "./modeleDefaut";
-import { MODELES_ABONNEMENT_CLAUDE } from "./modelesAbonnementClaude";
+import { CHOIX_DEFAUT_USINE, ecrireModeleDefaut, lireChoixDefaut, normaliserModeleDefaut } from "./modeleDefaut";
+import { FAMILLES_COURANTES, MODELES_ABONNEMENT_CLAUDE } from "./modelesAbonnementClaude";
 import { Deroulant } from "./Deroulant";
 
 export function ModeleDefautProjets() {
@@ -21,7 +21,7 @@ export function ModeleDefautProjets() {
   const [erreur, setErreur] = useState("");
 
   useEffect(() => {
-    void lireModeleDefaut().then(setValeur);
+    void lireChoixDefaut().then(setValeur);
   }, []);
 
   async function choisir(modele: string) {
@@ -35,11 +35,11 @@ export function ModeleDefautProjets() {
       window.setTimeout(() => setEnregistre(false), 2000);
     } catch (err) {
       setErreur(err instanceof Error ? err.message : String(err));
-      setValeur(await lireModeleDefaut());
+      setValeur(await lireChoixDefaut());
     }
   }
 
-  const courant = normaliserModeleDefaut(valeur) ?? MODELE_DEFAUT_USINE;
+  const courant = normaliserModeleDefaut(valeur) ?? CHOIX_DEFAUT_USINE;
 
   return (
     <section className="config-section">
@@ -64,9 +64,15 @@ export function ModeleDefautProjets() {
             {/* Un modèle réglé mais absent de la liste (id saisi ailleurs, modèle
                 retiré de l'abonnement) reste proposé : le taire changerait le
                 réglage sous les pieds de l'utilisateur au premier rendu. */}
-            {!MODELES_ABONNEMENT_CLAUDE.some((m) => m.id === courant) && (
+            {![...FAMILLES_COURANTES.map((f) => f.valeur), ...MODELES_ABONNEMENT_CLAUDE.map((m) => m.id)].includes(courant) && (
               <option value={courant}>{courant}</option>
             )}
+            {/* T-265 — la famille suit les mises à jour ; un identifiant fige le modèle. */}
+            {FAMILLES_COURANTES.map(({ valeur: famille, libelle }) => (
+              <option key={famille} value={famille}>
+                {libelle}
+              </option>
+            ))}
             {MODELES_ABONNEMENT_CLAUDE.map((m) => (
               <option key={m.id} value={m.id} title={m.note}>
                 {m.id}
