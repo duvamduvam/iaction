@@ -38,6 +38,8 @@ function testTlsPrimeSurReseau() {
 
 function testAbonnementPrimeSurTout() {
   assert(classerErreurClaude("Usage limit reached for your plan") === "abonnement");
+  // T-246 : le libellé du CLI 2026 n'était reconnu par aucun motif.
+  assert(classerErreurClaude("You've hit your limit · resets 3pm") === "abonnement", "« hit your limit » doit être abonnement");
   assert(
     classerErreurClaude("API rate limit exceeded, check your auth") === "abonnement",
     "« rate limit » entouré de mots d'auth doit rester abonnement",

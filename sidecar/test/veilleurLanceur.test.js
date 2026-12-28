@@ -12,7 +12,7 @@ import path from "node:path";
 
 import { assert, fail, moduleCompile } from "./harness.mjs";
 
-const { creerLanceur, outilsDuTour, composerPrompt, coutDuMessage, ecartDePerimetre } = await import(moduleCompile("veilleurLanceur.js"));
+const { creerLanceur, cleSession, outilsDuTour, composerPrompt, coutDuMessage, ecartDePerimetre } = await import(moduleCompile("veilleurLanceur.js"));
 const { creerMemoireFils } = await import(moduleCompile("veilleurFils.js"));
 
 let ok = 0;
@@ -86,6 +86,20 @@ await cas("tour nominal : params imposés, réponse, coût, session mémorisée 
   assert((await m.sessionDe("maison/f1")) === "sess-1", "session mémorisée");
   await lancer({ ...message, id: "m2" }, "maison", sansPieces);
   assert(vus[1].sessionId === "sess-1", "second message du fil : session reprise");
+});
+
+await cas("T-265 — modèle « opus » : traduit en Opus courant au moment du tour", async () => {
+  const { MODELES_CHANGEABLES, modeleCourant } = await import(moduleCompile("changerModele.js"));
+  const opus = MODELES_CHANGEABLES.find((id) => id.includes("-opus-"));
+  assert(modeleCourant("claude-opus-5-5") === "claude-opus-5-5", "identifiant complet : figé");
+  const vus = [];
+  const demarrer = async (id, params, emitter) => {
+    vus.push(params);
+    emitter.done(id, { subtype: "success", result: "ok", sessionId: "s", totalCostUsd: 0 });
+  };
+  const lancer = creerLanceur({ cwd: "/projet", config: { ...config, modele: "opus" }, demarrer, interrompre() {}, fils: await fils(), suivreTour, planifier: minuteurs().planifier });
+  await lancer(message, "maison", sansPieces);
+  assert(vus[0].model === opus, `reçu ${vus[0].model}`);
 });
 
 await cas("Bash faux : aucune commande shell ni sous-agent dans la liste", async () => {
@@ -393,6 +407,90 @@ await cas("dossier de sortie : le chemin exact est dit à l'agent dans la consig
   await lancer({ ...message, id: "m2" }, "maison", sansPieces);
   assert(vus[0].systemPrompt.includes("relais-envoi/m1/") && vus[0].systemPrompt.includes("À PLAT") && vus[0].systemPrompt.includes("20 fichiers"), vus[0].systemPrompt);
   assert(!vus[1].systemPrompt.includes("relais-envoi"), "pas de dossier : pas de ligne");
+});
+
+await cas("T-232 : la session est connue dès l'init (fils.json, historique, journal), avant le done", async () => {
+  const m = await fils();
+  const lignes = [];
+  const notes = [];
+  const historique = { chemin: "", noter: async (e) => void notes.push(e) };
+  let ouvrirPorte = () => {};
+  const porte = new Promise((r) => (ouvrirPorte = r));
+  let initEmis = () => {};
+  const initVu = new Promise((r) => (initEmis = r));
+  const demarrer = async (id, _params, emitter) => {
+    emitter.chunk(id, { kind: "init", sessionId: "sess-init", mcpServers: [] });
+    initEmis();
+    await porte; // le tour dure encore : rien n'est fini
+    emitter.done(id, { subtype: "success", result: "fait", sessionId: "sess-init", totalCostUsd: 0.3 });
+  };
+  const lancer = creerLanceur({
+    cwd: "/projet", config, demarrer, interrompre() {}, fils: m, suivreTour, planifier: minuteurs().planifier, historique,
+    dossierSessions: () => "/dossier/sessions",
+    journal: (niveau, message, champs) => lignes.push({ niveau, message, champs }),
+  });
+  const fin = lancer(message, "maison", sansPieces);
+  await initVu;
+  for (let i = 0; i < 50 && notes.length === 0; i += 1) await new Promise((r) => setTimeout(r, 5));
+  assert((await m.sessionDe(cleSession("maison", "f1"))) === "sess-init", "session mémorisée AVANT la fin du tour");
+  assert(notes.length === 1 && notes[0].etape === "lance" && notes[0].sessionId === "sess-init" && notes[0].id === "m1" && notes[0].fil === "f1" && notes[0].de === "maison", `historique : ${JSON.stringify(notes)}`);
+  assert(notes[0].compte === "perso" && notes[0].dossierSessions === "/dossier/sessions" && notes[0].demande === "publie le site", "compte, dossier, demande");
+  const lance = lignes.find((l) => l.message === "tour lancé — session");
+  assert(lance && lance.champs.sessionId === "sess-init" && lance.champs.dossierSessions === "/dossier/sessions", `journal : ${JSON.stringify(lignes)}`);
+  assert(!lignes.some((l) => l.message === "tour terminé"), "pas encore terminé");
+  ouvrirPorte();
+  const r = await fin;
+  assert(r.corps === "fait" && r.coutUsd === 0.3, "tour mené à terme");
+  const fini = lignes.find((l) => l.message === "tour terminé");
+  assert(fini.champs.sessionId === "sess-init" && fini.champs.dossierSessions === "/dossier/sessions", `tour terminé : ${JSON.stringify(fini.champs)}`);
+  assert(notes.length === 1, "une seule ligne lance");
+});
+
+await cas("T-232 : tour coupé (délai) : la session de l'init est déjà gardée et notée, le done n'en porte aucune", async () => {
+  const m = await fils();
+  const notes = [];
+  const t = minuteurs();
+  let finir = () => {};
+  let interrompus = 0;
+  const lancer = creerLanceur({
+    cwd: "/projet", config, fils: m, suivreTour, planifier: t.planifier,
+    historique: { chemin: "", noter: async (e) => void notes.push(e) },
+    demarrer: async (id, _p, emitter) => {
+      emitter.chunk(id, { kind: "init", sessionId: "sess-coupee", mcpServers: [] });
+      setTimeout(() => t.tirer(), 10); // le délai du tour expire
+      await new Promise((r) => {
+        finir = () => {
+          emitter.done(id, { subtype: "error_during_execution" });
+          r();
+        };
+      });
+    },
+    interrompre: () => {
+      interrompus += 1;
+      setTimeout(() => finir(), 5);
+      return true;
+    },
+  });
+  const r = await lancer(message, "maison", sansPieces);
+  assert(r.interrompu === true && interrompus >= 1, "tour interrompu");
+  assert((await m.sessionDe(cleSession("maison", "f1"))) === "sess-coupee", "session gardée pour le fil");
+  assert(notes.length === 1 && notes[0].sessionId === "sess-coupee", "ligne lance écrite");
+});
+
+await cas("T-232 : l'historique qui échoue ou une mémoire des fils cassée ne bloquent pas le tour", async () => {
+  const lignes = [];
+  const casse = { sessionDe: async () => null, coutCumuleDe: async () => null, memoriserSession: async () => { throw new Error("disque plein"); }, memoriserCoutCumule: async () => {}, oublierSession: async () => {} };
+  const demarrer = async (id, _p, emitter) => {
+    emitter.chunk(id, { kind: "init", sessionId: "s-9", mcpServers: [] });
+    emitter.done(id, { subtype: "success", result: "ok", sessionId: "s-9", totalCostUsd: 0.1 });
+  };
+  const lancer = creerLanceur({
+    cwd: "/projet", config, demarrer, interrompre() {}, fils: casse, suivreTour, planifier: minuteurs().planifier,
+    journal: (niveau, message) => lignes.push({ niveau, message }),
+  });
+  const r = await lancer(message, "maison", sansPieces);
+  assert(r.corps === "ok", `réponse malgré tout (reçu ${JSON.stringify(r)})`);
+  assert(lignes.some((l) => l.niveau === "error" && l.message.includes("mémoire des fils non écrite à l'init")), "erreur dite à l'init");
 });
 
 console.log(`veilleurLanceur : ${ok} cas OK`);

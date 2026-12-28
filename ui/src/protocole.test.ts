@@ -16,7 +16,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { parseChatDone, parseClaudeDone, parseCompactionDemandee, parseModelChange, parseNeutralDone, parseReveilDemande } from "./protocole";
+import { parseChatDone, parseClaudeDone, parseCompactionDemandee, parseFermetureDemandee, parseModelChange, parseNeutralDone, parseReveilDemande } from "./protocole";
 import { parseComptes } from "./comptesClaude";
 import { parseTitreDiscussion } from "./titresDiscussions";
 import { parseStatutVeilleur } from "./veilleurClient";
@@ -25,13 +25,13 @@ const dossier = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 
 interface Temoin {
   quoi: string;
-  parseur: "parseChatDone" | "parseClaudeDone" | "parseNeutralDone" | "parseComptes" | "parseTitreDiscussion" | "parseModelChange" | "parseCompactionDemandee" | "parseReveilDemande" | "parseStatutVeilleur" | null;
+  parseur: "parseChatDone" | "parseClaudeDone" | "parseNeutralDone" | "parseComptes" | "parseTitreDiscussion" | "parseModelChange" | "parseCompactionDemandee" | "parseFermetureDemandee" | "parseReveilDemande" | "parseStatutVeilleur" | null;
   evenement: { id: string; event: string; data: Record<string, unknown> };
   attendu: unknown;
 }
 
 // `parseComptes` prend le `data` brut du done, comme les autres.
-const PARSEURS = { parseChatDone, parseClaudeDone, parseNeutralDone, parseComptes, parseTitreDiscussion, parseModelChange, parseCompactionDemandee, parseReveilDemande, parseStatutVeilleur } as const;
+const PARSEURS = { parseChatDone, parseClaudeDone, parseNeutralDone, parseComptes, parseTitreDiscussion, parseModelChange, parseCompactionDemandee, parseFermetureDemandee, parseReveilDemande, parseStatutVeilleur } as const;
 
 const temoins = readdirSync(dossier)
   .filter((f) => f.endsWith(".json"))
@@ -113,6 +113,11 @@ describe("cas défensifs — formes que le sidecar n'émet pas, à tolérer sans
   it("parseCompactionDemandee : raison absente ou non textuelle ⇒ chaîne vide, la demande n'est jamais jetée (T-216)", () => {
     expect(parseCompactionDemandee({ kind: "compaction_demandee" })).toEqual({ raison: "" });
     expect(parseCompactionDemandee({ raison: 42 })).toEqual({ raison: "" });
+  });
+
+  it("parseFermetureDemandee : raison absente ou non textuelle ⇒ chaîne vide, la demande n'est jamais jetée (T-231)", () => {
+    expect(parseFermetureDemandee({ kind: "fermeture_demandee" })).toEqual({ raison: "" });
+    expect(parseFermetureDemandee({ raison: 42 })).toEqual({ raison: "" });
   });
 
   it("parseReveilDemande : champs absents ou mal typés ⇒ valeurs vides, éléments non textuels écartés (T-219)", () => {

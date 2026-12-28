@@ -51,6 +51,7 @@ import { champsErreurApi, decorerErreurClaude, estMessageSynthetique, texteMessa
 import { origineMessage } from "./claudeSousAgents.js";
 import { armerAttenteTachesDeFond, BACKGROUND_WAIT_TIMEOUT_MS } from "./attenteTachesDeFond.js";
 import { creerSuiviSousAgents, estLanceurSousAgent } from "./sousAgentsJournal.js";
+import { creerSuiviTachesDeFond } from "./libellesTachesDeFond.js";
 import { creerRegistreRappels, preparerRappelSurAbandon, type DemandeurAbandon } from "./rappelInterruption.js";
 import { effortValide, type NiveauEffort } from "./claudeEffort.js";
 import {
@@ -332,9 +333,8 @@ export function createClaudeEngine(deps: { queryFn: ClaudeQueryFn }): ClaudeEngi
     // voit le bandeau « Annuler »). Un tour headless (orchestration,
     // planificateur) changerait de modèle sans personne pour le voir, et sans
     // que `modeleVerrouille` (envoyé par la seule UI) protège le modèle fixé
-    // par le manifeste de l'agent. Pour l'ouvrir aux tours headless : remplacer
-    // `interactive` par `!chatOnly` dans la condition ci-dessous. T-216 :
-    // `compacter` et `programmer_reveil` (T-219) suivent `interactive` mais PAS `modeleVerrouille` (compacterOutil.ts).
+    // par le manifeste de l'agent. Pour l'ouvrir aux tours headless : remplacer `interactive` par `!chatOnly` dans la condition ci-dessous. T-216 :
+    // `compacter`, `fermer_conversation` (T-231) et `programmer_reveil` (T-219) suivent `interactive` mais PAS `modeleVerrouille` (compacterOutil.ts).
     let effortCourant: string | null = effortValide(params.effort) ?? null;
     const pontModele: PontChangerModele = {
       etat: () => ({ model: lastModel, effort: effortCourant }),
@@ -345,6 +345,7 @@ export function createClaudeEngine(deps: { queryFn: ClaudeQueryFn }): ClaudeEngi
     const studio = await buildStudioMcpServer({
       ask: interactive ? askUser : null,
       changerModele: interactive && !modeleVerrouille ? pontModele : null,
+      fermerConversation: interactive ? { emettre: (raison) => emitter.chunk(id, { kind: "fermeture_demandee", raison }), sessionId: () => lastSessionId } : null,
       compacter: interactive ? { emettre: (raison) => emitter.chunk(id, { kind: "compaction_demandee", raison }), sessionId: () => lastSessionId } : null,
       reveil: interactive ? { emettre: (demande) => emitter.chunk(id, { kind: "reveil_demande", ...demande }), sessionId: () => lastSessionId } : null,
       secrets: !chatOnly,
@@ -506,7 +507,7 @@ export function createClaudeEngine(deps: { queryFn: ClaudeQueryFn }): ClaudeEngi
     /** Tâches de fond vivantes (system/background_tasks_changed, sémantique REPLACE :
         chaque message remplace la liste entière). Tant qu'il en reste, un `result`
         ne clôt PAS le tour : le process doit vivre pour recevoir leurs rapports. */
-    let backgroundTasks: { taskId: string; description: string }[] = [];
+    const tachesDeFond = creerSuiviTachesDeFond((liste) => emitter.chunk(id, { kind: "background_tasks", ...liste }));
     /** Au moins un contenu assistant (texte, raisonnement, outil) vu sur ce tour :
         distingue un vrai tour d'un micro-tour interne du CLI (ex. livraison de
         notifications de tâches sur un resume) clos sans appel au modèle. */
@@ -687,16 +688,9 @@ export function createClaudeEngine(deps: { queryFn: ClaudeQueryFn }): ClaudeEngi
               // Liste COMPLÈTE des tâches de fond vivantes (REPLACE) : lancées
               // par le modèle (sous-agents en arrière-plan, jobs détachés).
               // Relayée à l'UI pour que l'utilisateur voie ce qui tourne.
-              const tasks = Array.isArray(message.tasks) ? message.tasks : [];
-              backgroundTasks = tasks.filter(isPlainObject).map((t) => ({
-                taskId: typeof t.task_id === "string" ? t.task_id : "",
-                description: typeof t.description === "string" ? t.description : "",
-              }));
-              emitter.chunk(id, {
-                kind: "background_tasks",
-                count: backgroundTasks.length,
-                descriptions: backgroundTasks.map((t) => t.description).filter(Boolean),
-              });
+              tachesDeFond.remplacer(message.tasks);
+            } else if (message.subtype === "task_started") {
+              tachesDeFond.demarree(message.task_id, message.tool_use_id);
             } else if (message.subtype === "compact_boundary") {
               // Fin d'une compaction de contexte (« /compact » manuel ou
               // compaction automatique du CLI). Sans relais, le tour se clôt
@@ -770,6 +764,7 @@ export function createClaudeEngine(deps: { queryFn: ClaudeQueryFn }): ClaudeEngi
                   if (toolUseId && mcp) {
                     inFlightMcpCalls.set(toolUseId, { ...mcp, startedAt: Date.now() });
                   }
+                  if (toolUseId && toolName && !deSousAgent) tachesDeFond.noterOutil(toolUseId, toolName, block.input);
                   if (deSousAgent) {
                     // T-102 — battement : compteur + dernier outil (jamais la liste retirée par T-092).
                     const battement = sousAgents.compterOutil(parentToolUseId, toolName);
@@ -860,12 +855,11 @@ export function createClaudeEngine(deps: { queryFn: ClaudeQueryFn }): ClaudeEngi
             // Clore ici les tuerait : incident du 2026-07-22, trois
             // explorations lancées en arrière-plan puis interrompues 5 s
             // après la fin du tour par l'interrupt de fin de claude.start.
-            if (backgroundTasks.length > 0) {
+            if (tachesDeFond.liste().length > 0) {
               pendingResultDone = doneData;
               emitter.chunk(id, {
                 kind: "background_wait",
-                count: backgroundTasks.length,
-                descriptions: backgroundTasks.map((t) => t.description).filter(Boolean),
+                ...tachesDeFond.resume(),
               });
               // L'attente n'est PAS illimitée : claude.release (bouton « Rendre
               // la main ») ou ce plafond font retomber la boucle via interrupt(),
@@ -876,7 +870,7 @@ export function createClaudeEngine(deps: { queryFn: ClaudeQueryFn }): ClaudeEngi
               backgroundWaitWatchdog = armerAttenteTachesDeFond({
                 id,
                 emitter,
-                taches: backgroundTasks,
+                taches: tachesDeFond.liste(),
                 abandonner: () => {
                   turnPrompt.close();
                   query.interrupt().catch(() => undefined); // process déjà éteint : la boucle est déjà retombée.

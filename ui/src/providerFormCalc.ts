@@ -10,7 +10,7 @@
  * pure vit dans des feuilles, le câblage vit dans les modules d'application.
  */
 import type { ProviderConfig } from "./providerAdmin";
-import { construireTraits } from "./providerTraits";
+import { construireTraits, type ProviderTraits } from "./providerTraits";
 /** Valeurs produites par le formulaire — tout sauf `headers`, géré ailleurs. */
 export type ProviderFormValues = Omit<ProviderConfig, "headers">;
 
@@ -64,14 +64,26 @@ export function construireFournisseur(brut: {
   catalogShape?: string;
   usageTrustworthy?: boolean;
   bodyExtrasText?: string;
+  /**
+   * T-262 — traits d'origine (config ou préréglage). Ceux que le formulaire ne
+   * montre pas en sont repris : les enregistrer sans eux les effaçait en silence.
+   */
+  traitsOrigine?: ProviderTraits;
 }): ProviderFormValues {
   const fallbackModels = parseFallbackModels(brut.fallbackModelsText);
-  const traits = construireTraits({
+  const { coutRemonte, billing, creditsPath } = brut.traitsOrigine ?? {};
+  const saisis = construireTraits({
     catalogUrl: brut.catalogUrl ?? "",
     catalogShape: brut.catalogShape ?? "",
     usageTrustworthy: brut.usageTrustworthy ?? true,
     bodyExtrasText: brut.bodyExtrasText ?? "",
   });
+  const traits: ProviderTraits = {
+    ...saisis,
+    ...(coutRemonte !== undefined ? { coutRemonte } : {}),
+    ...(billing ? { billing } : {}),
+    ...(creditsPath ? { creditsPath } : {}),
+  };
   return {
     id: brut.id.trim(),
     label: brut.label.trim(),
@@ -80,6 +92,6 @@ export function construireFournisseur(brut: {
     ...(fallbackModels.length > 0 ? { fallbackModels } : {}),
     ...(brut.priceSort ? { priceSort: true } : {}),
     ...(brut.usageAccounting ? { usageAccounting: true } : {}),
-    ...(traits ? { traits } : {}),
+    ...(Object.keys(traits).length > 0 ? { traits } : {}),
   };
 }

@@ -11,6 +11,13 @@
  *   la boîte locale), qui est rendue puis retirée de la boîte.
  * - `relais_reponse` rend ce qui est arrivé pour un fil.
  *
+ * Accusés de réception (T-241, veilleurAccuse.ts) : chaque demande les annonce
+ * (`accuses: true`) ; un `accuse` n'est JAMAIS pris pour la réponse. Lus à
+ * chaque relève, ils mettent à jour le dernier état connu de la demande
+ * (`fils.json`) puis quittent la boîte ; sans réponse, les deux outils rendent
+ * cet état (« relevée à 14 h 02, tour lancé à 14 h 05, en cours »), ou disent
+ * le silence au-delà de 10 min.
+ *
  * Profondeur d'un fil poursuivi = plus grande profondeur connue (boîte ou
  * mémoire locale) + 1 ; au plafond, REFUS local, rien ne part.
  *
@@ -27,10 +34,11 @@ import { BACKGROUND_WAIT_TIMEOUT_MS } from "./attenteTachesDeFond.js";
 import { errMessage } from "./base.js";
 import * as journal from "./journal.js";
 import { coffreChiffreContient, etatDuCoffre, readSecrets, type EtatCoffre } from "./mcpSecrets.js";
-import { controlerDepot, ecrireRecu, segmentSur } from "./relaisFichiers.js";
+import { controlerDepot, creerDossierArrivee, ecrireRecu, nomDossierArrivee, segmentSur } from "./relaisFichiers.js";
 import { creerClientBoite } from "./veilleurBoite.js";
 import { cheminConfig, lireConfigVeilleur, MOTIF_SCELLE, NOM_STUDIO, scellePour, type ConfigVeilleur } from "./veilleurConfig.js";
 import { estNomMessage, inchangeDansBoite, nomPieceEnBoite, type ClientBoite, type FichierBoite } from "./veilleurCycle.js";
+import { fusionnerAccuse, texteSuivi, type SuiviDemande } from "./veilleurAccuse.js";
 import { creerMemoireFils, type MemoireFils } from "./veilleurFils.js";
 import { lireMessage, nomPieceSur, serialiserMessage, type MessageVeilleur } from "./veilleurMessage.js";
 
@@ -147,12 +155,39 @@ async function messagesEnBoite(boite: ClientBoite, emetteur: string): Promise<{ 
   return { fichiers, messages };
 }
 
+/** Une réponse ou une info : ce qui clôt une demande (jamais un accusé). */
+const estReponse = (m: MessageVeilleur) => m.type === "reponse" || m.type === "info";
+
 /**
- * Retire de la boîte un message reçu et ses pièces (écrites dans
- * `relais-recu/<fil>/`), et rend le texte présenté à l'agent comme une DONNÉE.
+ * Accusés de réception du fil venus du destinataire (T-241) : fusionnés dans
+ * le dernier état connu de la demande suivie, mémorisés, PUIS retirés de la
+ * boîte (ceux d'une demande plus ancienne aussi). Rend le suivi à jour, ou
+ * `null` si aucune demande du fil n'est suivie d'ici.
+ */
+async function absorberAccuses(deps: DepsOutilsRelais, ctx: Contexte, messages: { f: FichierBoite; m: MessageVeilleur }[], fil: string, destinataire: string): Promise<SuiviDemande | null> {
+  const fils = deps.fils ?? creerMemoireFils();
+  const accuses = messages.filter((x) => x.m.type === "accuse" && x.m.fil === fil && x.f.de.trim().toLowerCase() === destinataire);
+  const suivi = await fils.suiviDe(fil);
+  if (accuses.length === 0) return suivi;
+  let etat = suivi?.etat;
+  for (const { m } of accuses) if (suivi && m.enReponseA === suivi.id && m.accuse) etat = fusionnerAccuse(etat, m.accuse);
+  if (suivi && etat && etat !== suivi.etat) await fils.memoriserEtat(fil, suivi.id, etat);
+  for (const { f } of accuses) {
+    await ctx.boite.supprimer(f.nom).catch((e: unknown) => journal.warn("relais", "accusé de réception non retiré de la boîte", { fields: { nom: f.nom, cause: errMessage(e) } }));
+  }
+  return suivi ? { ...suivi, ...(etat ? { etat } : {}) } : null;
+}
+
+/**
+ * Retire de la boîte un message reçu et ses pièces, et rend le texte présenté
+ * à l'agent comme une DONNÉE. T-244 : les pièces arrivent dans un dossier
+ * lisible, `relais-recu/<date>_<début de la réponse>/`, créé à la première
+ * pièce (l'objet de la demande n'est pas mémorisé chez l'émetteur : le début
+ * de la réponse suffit à reconnaître le dossier).
  */
 async function recueillir(deps: DepsOutilsRelais, ctx: Contexte, fichiers: FichierBoite[], f: FichierBoite, m: MessageVeilleur): Promise<string> {
   const lignes: string[] = [];
+  let arrivee: string | { refus: string } | null = null;
   for (const nom of m.pieces ?? []) {
     const nomBoite = nomPieceEnBoite(m.id, nom);
     const entree = fichiers.find((x) => x.nom === nomBoite && x.de === f.de);
@@ -166,7 +201,8 @@ async function recueillir(deps: DepsOutilsRelais, ctx: Contexte, fichiers: Fichi
         lignes.push(`- ${q(nom)} : modifiée dans la boîte entre la liste et la lecture, non reçue`);
         continue;
       }
-      const recu = await ecrireRecu(deps.cwd, m.fil, nom, contenu);
+      arrivee ??= await creerDossierArrivee(deps.cwd, nomDossierArrivee(m.corps, Date.now()));
+      const recu = typeof arrivee === "string" ? await ecrireRecu(deps.cwd, arrivee, nom, contenu) : arrivee;
       lignes.push("refus" in recu ? `- ${q(nom)} : ${recu.refus}` : `- ${recu.relatif}`);
       await ctx.boite.supprimer(nomBoite);
     } catch (e) {
@@ -233,29 +269,34 @@ export async function relaisDemander(args: ArgsDemander, deps: DepsOutilsRelais)
     }
   }
 
+  const maintenant = deps.maintenant ?? Date.now;
   const id = (deps.nouvelId ?? randomUUID)();
   for (const p of pieces) await ctx.boite.deposerBrut(destinataire, nomPieceEnBoite(id, p.nom), p.contenu);
-  const texte = serialiserMessage({ fil, id, type: "demande", profondeur, corps: args.consigne, ...(pieces.length > 0 ? { pieces: pieces.map((p) => p.nom) } : {}) });
+  // `accuses: true` : ce poste sait lire les accusés ; un veilleur n'en envoie qu'à qui l'annonce (T-241).
+  const texte = serialiserMessage({ fil, id, type: "demande", profondeur, accuses: true, corps: args.consigne, ...(pieces.length > 0 ? { pieces: pieces.map((p) => p.nom) } : {}) });
   await ctx.boite.deposer(destinataire, `msg-${id}.md`, texte);
   await fils.memoriserProfondeur(fil, profondeur);
   await fils.memoriserDestinataire(fil, destinataire);
+  await fils.memoriserDemande(fil, id, maintenant());
   journal.info("relais", "demande déposée par un agent", { fields: { destinataire, fil, id, profondeur, pieces: pieces.length } });
 
   const attente = borneAttente(args.attendreMin, deps.attenteMaxMin ?? attenteMaxParDefaut());
   const depose = `Demande déposée chez ${q(destinataire)} : message ${q(id)}, fil ${q(fil)}, profondeur ${profondeur}${pieces.length > 0 ? `, ${pieces.length} pièce(s)` : ""}.`;
   if (attente === 0) return { texte: `${depose} Appelle relais_reponse avec fil=${q(fil)} pour lire la réponse.`, erreur: false };
 
-  const maintenant = deps.maintenant ?? Date.now;
   const attendre = deps.attendre ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const limite = maintenant() + attente * 60_000;
+  let suivi: SuiviDemande | null = null;
   for (;;) {
     const { fichiers, messages } = await messagesEnBoite(ctx.boite, destinataire);
-    const trouve = messages.find((x) => x.m.enReponseA === id && x.m.type !== "demande" && x.f.de.trim().toLowerCase() === destinataire);
+    const trouve = messages.find((x) => x.m.enReponseA === id && estReponse(x.m) && x.f.de.trim().toLowerCase() === destinataire);
+    suivi = await absorberAccuses(deps, ctx, messages, fil, destinataire);
     if (trouve) return { texte: `${depose}\n\n${await recueillir(deps, ctx, fichiers, trouve.f, trouve.m)}`, erreur: false };
     if (maintenant() >= limite) break;
     await attendre(Math.min(RELEVE_ATTENTE_MS, Math.max(0, limite - maintenant())));
   }
-  return { texte: `${depose} Pas de réponse en ${attente} min : appelle relais_reponse avec fil=${q(fil)} plus tard.`, erreur: false };
+  const etat = suivi ? ` ${texteSuivi(suivi, maintenant())}` : "";
+  return { texte: `${depose} Pas de réponse en ${attente} min.${etat} Appelle relais_reponse avec fil=${q(fil)} plus tard.`, erreur: false };
 }
 
 export async function relaisReponse(args: { fil?: string }, deps: DepsOutilsRelais): Promise<ResultatOutil> {
@@ -266,8 +307,12 @@ export async function relaisReponse(args: { fil?: string }, deps: DepsOutilsRela
   if ("texte" in ctx) return ctx;
   const { fichiers, messages } = await messagesEnBoite(ctx.boite, destinataire);
   // Seul le studio à qui le fil a été adressé peut y répondre.
-  const recus = messages.filter((x) => x.m.fil === args.fil && x.m.type !== "demande" && x.f.de.trim().toLowerCase() === destinataire);
-  if (recus.length === 0) return { texte: `Rien pour l'instant sur le fil ${q(args.fil)}.`, erreur: false };
+  const recus = messages.filter((x) => x.m.fil === args.fil && estReponse(x.m) && x.f.de.trim().toLowerCase() === destinataire);
+  const suivi = await absorberAccuses(deps, ctx, messages, args.fil, destinataire);
+  if (recus.length === 0) {
+    const etat = suivi ? ` ${texteSuivi(suivi, (deps.maintenant ?? Date.now)())}` : "";
+    return { texte: `Rien pour l'instant sur le fil ${q(args.fil)}.${etat}`, erreur: false };
+  }
   const textes: string[] = [];
   for (const x of recus) textes.push(await recueillir(deps, ctx, fichiers, x.f, x.m));
   return { texte: textes.join("\n\n"), erreur: false };
@@ -329,7 +374,7 @@ export function creerOutilsRelaisVeilleur(
     ),
     sdk.tool(
       "relais_reponse",
-      "Lit les réponses arrivées par le relais pour un fil (et les retire de la boîte) — args: fil",
+      "Lit les réponses arrivées par le relais pour un fil (et les retire de la boîte) ; sans réponse, dit où en est la demande chez le destinataire (relevée, tour lancé…) — args: fil",
       { fil: z.string().describe("Fil rendu par relais_demander") } as never,
       (async (args: { fil?: string }) => enMcp(await sansEchec(() => relaisReponse(args, deps), "relais_reponse"))) as never,
     ),

@@ -49,6 +49,7 @@ import { useFavorisModeles } from "./useFavorisModeles";
 import { ModelPicker, type OptionEpinglee } from "./ModelPicker";
 import { OllamaPanel } from "./OllamaPanel";
 import { formatRelativeDate, newSessionMeta, sortByRecent } from "./sessionStore";
+import { serviceFonds } from "./fondsInstance";
 import { PanneauLateral, SidebarSection } from "./SidebarSection";
 import { useComposerLiveDraft } from "./useComposerLiveDraft";
 import { useComposerUndo } from "./useComposerUndo";
@@ -112,7 +113,7 @@ import { useConversationRuntime } from "./useConversationRuntime";
 import { appliquerDebordNotice, libelleDebordNotice, type DebordNotice } from "./debordNotice";
 import { NoticeEnTete } from "./heureDiscrete";
 import { useBattementReveil } from "./useReveil";
-import { gererReveils } from "./reveilRuntime";
+import { gererReveils, type NoticeReveil } from "./reveilRuntime";
 import type { Reveil, ReveilHistorise } from "./reveil";
 import { ReveilBanniere, ReveilControl } from "./ReveilControl";
 import { prochainOnglet } from "./onglets";
@@ -123,6 +124,7 @@ import { promptAvecRecapitulatif } from "./sessionPerdue";
 import { autoPropose, avecCompteChat, compteAPersister, compteExplicite, modeleCompatibleCompte, optionsMoteurClaude, useComptesClaude, VALEUR_MOTEUR_TEAMS, type CompteClaude } from "./comptesClaude";
 import { useCompteSession } from "./useCompteSession";
 import { useFournisseurChoisi } from "./useFournisseurChoisi";
+import { useConfigAffichee } from "./useConfigAffichee";
 import { contextTokens, withAppendedDelta, withEntryDone, withEntryError, withSessionReprise } from "./chatEntrees";
 import { Deroulant } from "./Deroulant";
 import { candidatTitreChat, texteRecherchableChat, titreSessionChat } from "./chatTitres";
@@ -300,7 +302,7 @@ interface ConvRuntime {
    * abandonné), éphémère, jamais persisté — même registre que `debordNotice` :
    * une ligne discrète, pas une bulle (docs/spec-reveil.md §6).
    */
-  reveilNotice: { label: string; at: string } | null;
+  reveilNotice: NoticeReveil | null;
 }
 
 /** R3 — contenu du bandeau de débord (voir docs/spec-r3-debord.md §3). */
@@ -420,8 +422,8 @@ export const ChatPage = forwardRef<
   // Compte du tour = ce que le sélecteur affiche, sans exception. Le routage Auto ne connaît que perso : Auto n'est donc
   // proposé que si ce compte est perso (hors fournisseur Claude, le compte est sans objet : perso).
   const { compte: compteTour } = useCompteSession({ choisi: providerId === CLAUDE_PROVIDER_ID ? compteChoisi : null, defautProjet: null, projetId: null, comptes, visible: pageVisible });
-  const autoOk = autoPropose(compteTour);
-  useEffect(() => { if (!autoOk) setModel((m) => modeleCompatibleCompte(m, compteTour, AUTO_MODEL, CLAUDE_MODELS[0].id)); }, [autoOk, compteTour, model]);
+  const autoOk = autoPropose(compteTour, comptes);
+  useEffect(() => { if (!autoOk) setModel((m) => modeleCompatibleCompte(m, compteTour, AUTO_MODEL, CLAUDE_MODELS[0].id, comptes)); }, [autoOk, compteTour, model, comptes]);
   // Effort de raisonnement (Claude abonnement seulement) : état simple de la page,
   // "" = Défaut. Retombe sur Défaut si le modèle courant ne supporte plus le niveau.
   const [effort, setEffort] = useState<EffortLevel | "">("");
@@ -683,21 +685,20 @@ export const ChatPage = forwardRef<
 
   const isClaude = providerId === CLAUDE_PROVIDER_ID;
 
+  const configAffichee = useConfigAffichee(activeSessionId, { providerId, model, systemPrompt, webSearch });
   /**
    * Recombine les sessions avec les runtimes VIFS de toutes les conversations
    * ouvertes en onglet — plus seulement de l'active : avec les onglets
    * multiples, plusieurs conversations peuvent avoir avancé (streaming
    * d'arrière-plan) depuis la dernière sauvegarde, et les oublier ici
    * perdrait leurs messages. Les conversations sans runtime (jamais ouvertes
-   * cette exécution) sont laissées telles quelles. La config LLM (fournisseur/
-   * modèle/prompt système/recherche web) n'est éditable que pour la
-   * conversation active : elle n'est écrasée que pour celle-là. Le titre auto
-   * (non personnalisé) est recalculé au passage.
+   * cette exécution) sont laissées telles quelles. La config LLM n'est éditable
+   * que pour la conversation active : elle n'est écrasée que pour celle-là.
+   * Le titre auto (non personnalisé) est recalculé au passage.
    */
   function buildLiveSessions(): ChatSession[] {
     // Lecture par REF (voir sessionsRef) : appelée depuis des callbacks longs,
     // cette fonction doit repartir de la liste À JOUR.
-    const activeId = activeSessionIdRef.current;
     return sessionsRef.current.map((s) => {
       const runtime = runtimes.consulter(s.id);
       if (!runtime) return s;
@@ -714,7 +715,7 @@ export const ChatPage = forwardRef<
         // T-120 — le réveil vit aussi dans le runtime (armé/désarmé/consommé au battement) : recopié pareil.
         reveils: runtime.reveils,
         reveilsHistorique: runtime.reveilsHistorique,
-        ...(s.id === activeId ? { providerId, model, systemPrompt, webSearch } : {}), // le compte n'est jamais recopié d'ici : il vit dans la session (avecCompteChat)
+        ...(configAffichee(s.id) ?? {}), // T-223 ; le compte n'est jamais recopié d'ici : il vit dans la session (avecCompteChat)
         updatedAt: new Date().toISOString(),
       };
       return { ...merged, title: titreSessionChat(merged, merged.entries) };
@@ -814,6 +815,7 @@ export const ChatPage = forwardRef<
   // par la sauvegarde immédiate de fin de tour dans `handleSend`).
   useEffect(() => {
     if (!activeSessionId) return;
+    serviceFonds().declarerConversation("chat", activeSessionId); // T-237 : le fond suit la conversation affichée
     const timer = window.setTimeout(() => {
       const liveSessions = buildLiveSessions();
       setSessions(liveSessions);

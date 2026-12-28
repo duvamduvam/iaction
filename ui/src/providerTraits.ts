@@ -191,3 +191,25 @@ export const PROFILS_CONNUS: ProfilConnu[] = [
     traits: { billing: "free" },
   },
 ];
+
+const adresse = (url: string): string => url.trim().replace(/\/+$/, "").toLowerCase();
+
+/**
+ * T-262 — complète les fournisseurs créés avant les profils (R8) : sans traits,
+ * et à l'adresse exacte d'un profil connu. Reste une aide de saisie : l'appelant
+ * n'applique ceci qu'UNE fois et l'écrit dans la config, qui seule fait foi.
+ * Un fournisseur qui a déjà des traits n'est jamais touché.
+ */
+export function completerTraitsConnus<P extends { id: string; baseUrl: string; traits?: ProviderTraits }>(
+  fournisseurs: P[],
+): { fournisseurs: P[]; completes: string[] } {
+  const completes: string[] = [];
+  const liste = fournisseurs.map((f) => {
+    if (f.traits) return f;
+    const traits = PROFILS_CONNUS.find((p) => adresse(p.baseUrl) === adresse(f.baseUrl))?.traits;
+    if (!traits) return f;
+    completes.push(f.id);
+    return { ...f, traits: structuredClone(traits) };
+  });
+  return { fournisseurs: liste, completes };
+}

@@ -62,7 +62,7 @@ export const FORMULAIRE_DEFAUT: FormulaireVeilleur = {
   url: "",
   jetonSecret: "relais.jeton",
   expediteurs: "",
-  modele: "claude-opus-5-5",
+  modele: "opus",
   effort: "medium",
   bash: false,
   profondeur: "6",

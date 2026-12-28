@@ -4,7 +4,7 @@
  * `teams` ; le choix part dans `usage.stats` (paramètre `compte`, `perso` par
  * défaut côté sidecar — docs/protocol.md).
  */
-import { libelleCompte, secondCompteDispo, type CompteClaude, type CompteDecrit } from "./comptesClaude";
+import { libelleCompte, persoAbsent, secondCompteDispo, type CompteClaude, type CompteDecrit } from "./comptesClaude";
 
 /**
  * Compte réellement interrogé : un choix `teams` dont le compte n'est plus listé
@@ -12,6 +12,7 @@ import { libelleCompte, secondCompteDispo, type CompteClaude, type CompteDecrit 
  * sur une requête que le sidecar refuserait.
  */
 export function compteEffectif(choisi: CompteClaude, comptes: readonly CompteDecrit[] | null): CompteClaude {
+  if (persoAbsent(comptes)) return "teams"; // T-251 : perso désactivé, Teams est le seul compte
   return choisi === "teams" && secondCompteDispo(comptes) ? "teams" : "perso";
 }
 

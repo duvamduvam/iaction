@@ -12,7 +12,7 @@
 
 import { assert, lancer, moduleCompile } from "./harness.mjs";
 
-const { ASK_USER_TOOL_NAME, ANNONCE_QUESTION_INTERACTIVE, ANNONCE_CHANGER_MODELE, ANNONCE_COMPACTER, composerInstructionSysteme, resumerPalette } =
+const { ASK_USER_TOOL_NAME, ANNONCE_QUESTION_INTERACTIVE, ANNONCE_CHANGER_MODELE, ANNONCE_COMPACTER, ANNONCE_FERMER_CONVERSATION, ANNONCE_QUESTION_NEUTRE, CONSIGNE_TACHES_DE_FOND, composerInstructionSysteme, resumerPalette } =
   await import(moduleCompile("paletteTour.js"));
 
 function serveur(name, tools, status = "connected") {
@@ -103,10 +103,30 @@ await lancer("outils studio : annoncés quand ils sont exposés, jamais sinon", 
   assert(deux.append.includes("mcp__studio__changer_modele") && deux.append.includes("mcp__studio__compacter"), "noms complets des outils");
   const verrou = composerInstructionSysteme(null, false, true, { changerModele: false, compacter: true });
   assert(verrou.append === ANNONCE_COMPACTER, `modèle verrouillé ⇒ compacter seul : ${JSON.stringify(verrou)}`);
+  const ferme = composerInstructionSysteme(null, false, true, { changerModele: false, compacter: false, fermerConversation: true });
+  assert(ferme.append === ANNONCE_FERMER_CONVERSATION && ferme.append.includes("mcp__studio__fermer_conversation"), `fermer_conversation exposé ⇒ annoncé : ${JSON.stringify(ferme)}`);
+  assert(!deux.append.includes(ANNONCE_FERMER_CONVERSATION) && !verrou.append.includes(ANNONCE_FERMER_CONVERSATION), "outil non exposé ⇒ pas d'annonce");
   const sans = composerInstructionSysteme(null, false, true, null);
   assert(!("append" in sans), `aucun serveur studio ⇒ aucune annonce : ${JSON.stringify(sans)}`);
   assert(
     composerInstructionSysteme(null, false, true).append === undefined,
     "appel historique à trois arguments : inchangé",
   );
+});
+
+await lancer("T-235 — la consigne de question suit le moteur", async () => {
+  const claude = composerInstructionSysteme(null, true, false);
+  assert(typeof claude === "string" && claude.includes("`mcp__studio__ask_user`"), `moteur Claude : outil MCP annoncé, reçu ${claude}`);
+  const neutre = composerInstructionSysteme(null, true, false, null, "neutre");
+  assert(neutre === ANNONCE_QUESTION_NEUTRE, "moteur neutre : consigne dédiée");
+  assert(neutre.includes("`ask_user`") && !neutre.includes("mcp__studio__"), `moteur neutre : ask_user, jamais mcp__studio__ask_user, reçu ${neutre}`);
+  assert(composerInstructionSysteme(null, false, false, null, "neutre") === undefined, "pas d'annonce sans outil de question");
+});
+
+await lancer("T-239 — tours interactifs outillés : décrire chaque Bash détaché", async () => {
+  const interactif = composerInstructionSysteme(null, true, true);
+  assert(interactif.append.includes(CONSIGNE_TACHES_DE_FOND), `consigne attendue au tour interactif, reçu ${JSON.stringify(interactif)}`);
+  assert(!("append" in composerInstructionSysteme(null, false, true)), "tour non interactif : pas de consigne");
+  assert(composerInstructionSysteme(null, true, false) === ANNONCE_QUESTION_INTERACTIVE, "sans outils intégrés (pas de Bash) : pas de consigne");
+  assert(!composerInstructionSysteme(null, true, true, null, "neutre").append.includes("run_in_background"), "moteur neutre : pas de Bash détaché, pas de consigne");
 });

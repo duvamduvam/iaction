@@ -3408,6 +3408,23 @@
   overflow-x: auto;
 }
 
+/* Image dans la réponse : jamais plus large que la conversation, clic = ouverture. */
+.md img.md__image {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  height: auto;
+  margin: var(--space-2) 0;
+  border: 1px solid var(--border-violet);
+  border-radius: var(--radius-sm);
+  cursor: zoom-in;
+}
+
+.md__image-absente {
+  color: var(--text-1);
+  font-style: italic;
+}
+
 .md table {
   border-collapse: collapse;
   font-size: 0.85rem;
@@ -7674,4 +7691,126 @@ html.sonde-nu--3 *:not([data-sonde-frappe]) {
 
 .mcp-pill--off {
   opacity: 0.7;
+}
+
+/* ---------- T-237 — Fonds « merveilles » ----------
+   Couche plein écran : une IMAGE et un aplat, rien d'autre (pas d'`opacity`,
+   de `filter`, de `mask-image` ni de `backdrop-filter` ici — voir le commentaire
+   du fond d'horizon, T-083). Posée après `.app-shell::before` au même
+   `z-index`, donc PAR-DESSUS la grille, SOUS les surfaces (translucides). */
+.fond-merveille {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.fond-merveille__image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Voile de la couleur --bg-0 (#0d0a1f = 13, 10, 31). `--fond-voile` ∈ [0,6 ; 0,9].
+   Le rgba est le repli ; `color-mix` le remplace là où il est connu. */
+.fond-merveille__voile {
+  position: absolute;
+  inset: 0;
+  background: rgba(13, 10, 31, var(--fond-voile, 0.78));
+  background: color-mix(in srgb, var(--bg-0) calc(var(--fond-voile, 0.78) * 100%), transparent);
+}
+
+.fond-cartouche {
+  position: fixed;
+  left: var(--space-3);
+  bottom: var(--space-3);
+  z-index: 20;
+  max-width: 22rem;
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-1);
+  border: 1px solid var(--border-0);
+  border-radius: var(--radius-lg);
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--text-1);
+  opacity: 0.45;
+  transition: opacity 0.15s;
+}
+
+.fond-cartouche:hover,
+.fond-cartouche:focus-within {
+  opacity: 1;
+}
+
+.fond-cartouche__titre {
+  color: var(--text-0);
+  font-weight: 600;
+}
+
+.fond-cartouche__credit {
+  font-size: 0.66rem;
+}
+
+.fond-cartouche__echec {
+  color: var(--status-warn);
+}
+
+.fond-cartouche__pied {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-1);
+}
+
+.fond-cartouche__etoiles {
+  display: inline-flex;
+}
+
+.fond-cartouche__etoile {
+  background: none;
+  border: none;
+  padding: 0 1px;
+  cursor: pointer;
+  color: var(--text-1);
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.fond-cartouche__etoile--pleine,
+.fond-cartouche__etoile:hover {
+  color: var(--status-warn);
+}
+
+/* T-237 §9.2 — couleurs accordées à l'œuvre : fondu de 600 ms au changement de
+   conversation. Une variable ne s'anime que si elle est TYPÉE : on déclare donc
+   les sept couleurs que le service des fonds surcharge (valeurs initiales =
+   celles de theme.css ; un test vérifie qu'elles n'ont pas dérivé). Sans
+   support de @property, le thème change sans fondu — il change quand même.
+   Les `--status-*` n'y figurent pas : elles ne changent jamais. */
+@property --bg-0 { syntax: "<color>"; inherits: true; initial-value: #0d0a1f; }
+@property --bg-1 { syntax: "<color>"; inherits: true; initial-value: #150f2b; }
+@property --bg-2 { syntax: "<color>"; inherits: true; initial-value: #1e163e; }
+@property --bg-inset { syntax: "<color>"; inherits: true; initial-value: #0b081a; }
+@property --neon-cyan { syntax: "<color>"; inherits: true; initial-value: #00e5ff; }
+@property --neon-magenta { syntax: "<color>"; inherits: true; initial-value: #ff2e97; }
+@property --neon-violet { syntax: "<color>"; inherits: true; initial-value: #a855f7; }
+
+:root {
+  transition:
+    --bg-0 600ms ease,
+    --bg-1 600ms ease,
+    --bg-2 600ms ease,
+    --bg-inset 600ms ease,
+    --neon-cyan 600ms ease,
+    --neon-magenta 600ms ease,
+    --neon-violet 600ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    transition: none;
+  }
 }

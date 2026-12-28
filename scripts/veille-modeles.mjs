@@ -11,7 +11,7 @@
  * 2026-09-22 et encore absent quatre jours plus tard, découvert par
  * l'utilisateur et non par l'outillage (T-143). Ce script détecte, il ne
  * modifie rien : l'arbitrage (faire entrer un modèle, en sortir un autre)
- * reste humain.
+ * reste humain — et tient en une commande, `npm run modeles:maj` (T-265).
  *
  * ── Ce qu'il compare ──────────────────────────────────────────────────────
  * Le SDK INSTALLÉ (node_modules/@anthropic-ai/claude-agent-sdk-linux-x64) et
@@ -43,7 +43,7 @@ const CHEMIN_PACKAGE_INSTALLE = path.join(RACINE, "node_modules", PAQUET_PLATEFO
 const CHEMIN_BINAIRE_INSTALLE = path.join(RACINE, "node_modules", PAQUET_PLATEFORME, "claude");
 
 /** Une famille de modèles à la fois — le bruit du binaire n'en connaît pas d'autres. */
-const RE_ID_BINAIRE = /claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?![\w-])/g;
+const RE_ID_BINAIRE = /claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?![\d_-])/g;
 
 /** Même forme, ancrée : pour les ids déjà propres (liste, sortie de l'extraction). */
 const RE_ID_COMPLET = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d+))?$/;
@@ -51,7 +51,10 @@ const RE_ID_COMPLET = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d+))?$/;
 /**
  * Extrait les ids de modèles du buffer d'un binaire CLI. Le binaire contient
  * du bruit : un id tronqué (`claude-fable-5-`) ou un id daté (à 8 chiffres)
- * ne satisfont jamais la garde `(?![\w-])` et ne matchent donc pas du tout.
+ * ne satisfont jamais la garde `(?![\d_-])` et ne matchent donc pas du tout.
+ * Une LETTRE, elle, est admise après l'id : depuis le SDK 0.3.354 le binaire
+ * colle des chaînes voisines (`claude-sonnet-5-6original`), et les refuser
+ * rendait la veille aveugle en silence (T-264).
  * Un faux mineur à deux chiffres (`claude-haiku-3-55` — les vrais mineurs
  * n'en ont jamais qu'un) matche mais est écarté ici explicitement : la regex
  * seule ne peut pas le distinguer d'un vrai mineur à deux chiffres qui
@@ -116,7 +119,7 @@ export function nouveautes(idsBinaire, idsListe) {
   return [...trouves].sort();
 }
 
-function comparerVersions(a, b) {
+export function comparerVersions(a, b) {
   const pa = a.split(".").map(Number);
   const pb = b.split(".").map(Number);
   for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
@@ -126,17 +129,17 @@ function comparerVersions(a, b) {
   return 0;
 }
 
-async function versionInstallee() {
+export async function versionInstallee() {
   const brut = await fsp.readFile(CHEMIN_PACKAGE_INSTALLE, "utf8");
   return JSON.parse(brut).version;
 }
 
-function versionPubliee() {
+export function versionPubliee() {
   return execFileSync("npm", ["view", PAQUET_ABSTRAIT, "version"], { encoding: "utf8" }).trim();
 }
 
 /** Rapatrie le SDK d'une version donnée dans un dossier temporaire, analyse son binaire, nettoie. */
-async function idsDuSdkPublie(version) {
+export async function idsDuSdkPublie(version) {
   const dossier = await fsp.mkdtemp(path.join(os.tmpdir(), "veille-modeles-"));
   try {
     const sortie = execFileSync(
@@ -153,7 +156,7 @@ async function idsDuSdkPublie(version) {
   }
 }
 
-async function idsDuSdkInstalle() {
+export async function idsDuSdkInstalle() {
   const buffer = await fsp.readFile(CHEMIN_BINAIRE_INSTALLE);
   return extraireIdsBinaire(buffer);
 }
@@ -252,7 +255,7 @@ async function principal() {
   const trouvees = nouveautes(idsBinaire, idsListe);
 
   if (trouvees.length > 0) {
-    const texte = `${trouvees.join(", ")} (SDK publié ${publiee}, installé ${installee})`;
+    const texte = `${trouvees.join(", ")} (SDK publié ${publiee}, installé ${installee}) — pour l'adopter : npm run modeles:maj`;
     console.log(`${horodatage} veille-modeles: NOUVEAU — ${texte}`);
     if (!sansNotif) notifier(texte);
     return;

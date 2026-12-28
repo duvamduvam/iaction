@@ -26,21 +26,29 @@
  * encore le run ; la main n'est rendue qu'au VRAI `done`/`error` du moteur —
  * jamais sur un délai de grâce qui laisserait un tour vivant sans borne.
  *
+ * Session connue DÈS L'`init` (T-232) : le chunk la porte avant le premier outil ;
+ * elle est mémorisée pour le fil et notée à l'historique (veilleurHistorique.ts)
+ * avec le dossier de sessions effectif, sans attendre la fin du tour.
+ *
  * Un fil = une session (veilleurFils.ts) ; le coût d'un message est l'écart
  * avec le cumul connu de la session. Ne lève jamais : toute erreur devient un
  * corps d'échec lisible, sans trace de pile.
  */
 
+import { modeleCourant } from "./changerModele.js";
 import { randomUUID } from "node:crypto";
 
 import { errMessage, isPlainObject } from "./base.js";
 import { handleClaudeAbort, handleClaudePermission, handleClaudeStart } from "./claude.js";
+import { compteEffectif } from "./compteClaude.js";
 import type { EngineEmitter } from "./engine.js";
 import { resolveAgentForStep, type AgentNormalized } from "./orchestrator.js";
 import { fermer as fermerTour, ouvrirSiTour } from "./toursActifs.js";
+import { quotaDuTour } from "./veilleurAccuse.js";
 import type { ConfigVeilleur } from "./veilleurConfig.js";
 import type { ContexteTour, IssueTour, JournalVeilleur, LanceurTour, PiecesRecues } from "./veilleurCycle.js";
 import { creerMemoireFils, type MemoireFils } from "./veilleurFils.js";
+import { dossierSessionsEffectif, type Historique } from "./veilleurHistorique.js";
 import type { MessageVeilleur } from "./veilleurMessage.js";
 
 /** Outils intégrés d'un tour sans shell. */
@@ -65,6 +73,10 @@ export interface DepsLanceur {
   refuserPermission?: (id: string, permissionId: string, message: string) => Promise<void> | void;
   resoudreAgent?: (cwd: string, nom: string) => Promise<ResolutionAgent>;
   fils?: MemoireFils;
+  /** Historique consultable (T-232) ; absent : rien n'est noté. */
+  historique?: Historique;
+  /** Dossier de sessions effectif du compte `perso` (défaut : `dossierSessionsEffectif`). */
+  dossierSessions?: () => string;
   /** Minuteur injectable ; rend l'annulation. */
   planifier?: (fn: () => void, ms: number) => () => void;
   nouvelId?: () => string;
@@ -185,10 +197,23 @@ export function creerLanceur(deps: DepsLanceur): LanceurTour {
       handleClaudePermission(`${id}::refus`, { targetId: id, permissionId, decision: "deny", message }, muet));
   const resoudreAgent = deps.resoudreAgent ?? resolveAgentForStep;
   const fils = deps.fils ?? creerMemoireFils();
+  const dossierSessions = deps.dossierSessions ?? (() => dossierSessionsEffectif());
   const planifier = deps.planifier ?? planifierReel;
   const nouvelId = deps.nouvelId ?? (() => `veilleur-${randomUUID()}`);
   const journal = deps.journal ?? (() => {});
   const suivre = deps.suivreTour ?? { ouvrir: (id: string) => ouvrirSiTour(id, "claude.start"), fermer: fermerTour };
+
+  /** À l'`init` : session du fil, ligne `lance` de l'historique, journal. Ne lève jamais. */
+  async function noterLancement(tour: string, m: MessageVeilleur, de: string, cle: string, sessionId: string): Promise<void> {
+    const dossier = dossierSessions();
+    try {
+      await fils.memoriserSession(cle, sessionId);
+    } catch (e) {
+      journal("error", "mémoire des fils non écrite à l'init du tour", { tour, fil: m.fil, cause: errMessage(e) });
+    }
+    journal("info", "tour lancé — session", { tour, fil: m.fil, sessionId, compte: compteEffectif("perso"), dossierSessions: dossier });
+    await deps.historique?.noter({ etape: "lance", id: m.id, fil: m.fil, de, demande: m.corps, sessionId, compte: compteEffectif("perso"), dossierSessions: dossier });
+  }
 
   async function unTour(m: MessageVeilleur, de: string, ctx: ContexteTour): Promise<IssueTour> {
     const { config, cwd } = deps;
@@ -211,7 +236,7 @@ export function creerLanceur(deps: DepsLanceur): LanceurTour {
     const params: Record<string, unknown> = {
       cwd,
       prompt: composerPrompt(m.corps, ctx.pieces),
-      model: config.modele,
+      model: modeleCourant(config.modele),
       effort: config.effort,
       permissionMode: config.permission,
       systemPrompt: [agent?.instructions?.trim() ?? "", consigneVeilleur(de, ctx.sortie)].filter((s) => s.length > 0).join("\n\n"),
@@ -235,6 +260,9 @@ export function creerLanceur(deps: DepsLanceur): LanceurTour {
     const fin = new Promise<Issue>((resolve) => {
       finir = resolve;
     });
+    // Session lue à l'`init` ; la mémorisation et la note d'historique sont attendues avant celle de la fin.
+    let sessionInit = null as string | null;
+    let initNote: Promise<void> = Promise.resolve();
     let fini = false;
     void fin.then(() => {
       fini = true;
@@ -250,6 +278,10 @@ export function creerLanceur(deps: DepsLanceur): LanceurTour {
             journal("error", "tour du veilleur hors périmètre : interrompu à l'init", { tour: id, motif: ecart });
             couper("perimetre");
           }
+        }
+        if (data.kind === "init" && sessionInit === null && typeof data.sessionId === "string" && data.sessionId) {
+          sessionInit = data.sessionId;
+          initNote = noterLancement(id, m, de, cle, data.sessionId);
         }
         if (data.kind === "permission_request" && typeof data.permissionId === "string") {
           journal("warn", "permission demandée pendant un tour du veilleur : refusée (aucun humain)", { tour: id, outil: String(data.toolName ?? "?") });
@@ -320,6 +352,7 @@ export function creerLanceur(deps: DepsLanceur): LanceurTour {
       suivre.fermer(id);
     }
 
+    await initNote; // jamais deux écritures de `fils.json` à la fois
     const done = issue.done;
     const total = typeof done?.totalCostUsd === "number" ? done.totalCostUsd : null;
     const sessionRendue = typeof done?.sessionId === "string" && done.sessionId ? done.sessionId : null;
@@ -338,21 +371,31 @@ export function creerLanceur(deps: DepsLanceur): LanceurTour {
     const suite = produit ? `\n\nTexte déjà produit :\n${produit}` : "";
     const depassement = done?.subtype === "error_max_budget_usd";
 
-    journal("info", "tour terminé", { tour: id, fil: m.fil, interruption: interruption ?? "aucune", coutUsd, subtype: String(done?.subtype ?? (issue.erreur ? "erreur" : "?")) });
+    journal("info", "tour terminé", {
+      tour: id,
+      fil: m.fil,
+      interruption: interruption ?? "aucune",
+      coutUsd,
+      subtype: String(done?.subtype ?? (issue.erreur ? "erreur" : "?")),
+      sessionId: sessionRendue ?? sessionInit,
+      dossierSessions: dossierSessions(),
+    });
     if (interruption === "perimetre") {
       return { corps: `Tour interrompu avant toute action : périmètre non conforme (${ecart}). Rien n'a été fait ; le veilleur est suspendu.`, coutUsd, interrompu: true, suspension: `périmètre du tour non conforme : ${ecart}` };
     }
     if (interruption === "delai") return { corps: `Délai de ${config.plafonds.dureeMin} min dépassé, tour interrompu.${suite}`, coutUsd, interrompu: true };
     if (interruption === "arret") return { corps: `Veilleur arrêté, tour interrompu.${suite}`, coutUsd, interrompu: true };
     if (depassement) return { corps: `Plafond de coût atteint (${config.plafonds.coutParMessage} $) : le moteur a arrêté le tour.${suite}`, coutUsd, depassement: true };
-    if (issue.erreur !== undefined) return { corps: `Échec du tour : ${issue.erreur}${suite}`, coutUsd };
+    // Limite d'usage du compte : dite à l'émetteur par un accusé `quota` (T-241).
+    const quota = quotaDuTour(issue.erreur, produit) ? { quota: true } : {};
+    if (issue.erreur !== undefined) return { corps: `Échec du tour : ${issue.erreur}${suite}`, coutUsd, ...quota };
     if (done?.sessionPerdue === true) {
       return { corps: "Échec du tour : la session de ce fil n'existe plus sur ce poste. Elle est oubliée : renvoyez la demande, elle repartira d'une session neuve.", coutUsd };
     }
     if (done?.subtype !== "success") {
-      return { corps: `Le tour s'est terminé sans succès (${String(done?.subtype ?? "issue inconnue")}).${suite}`, coutUsd };
+      return { corps: `Le tour s'est terminé sans succès (${String(done?.subtype ?? "issue inconnue")}).${suite}`, coutUsd, ...quota };
     }
-    return { corps: produit || "(le tour n'a produit aucun texte)", coutUsd };
+    return { corps: produit || "(le tour n'a produit aucun texte)", coutUsd, ...quota };
   }
 
   return async (m, de, ctx) => {

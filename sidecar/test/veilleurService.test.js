@@ -381,4 +381,26 @@ await cas("poste.json écrit hors projet, atomique", async () => {
   await service.arreter();
 });
 
+await cas("T-244 : pièces d'une demande dans UN dossier d'arrivée lisible, un autre pour la demande suivante", async () => {
+  const projet = await fsp.realpath(await fsp.mkdtemp(path.join(os.tmpdir(), "veilleur-arrivee-")));
+  const vus = [];
+  const { service } = await monter({
+    releve: async (deps) => {
+      const m1 = { id: "m1", corps: "# Étude sécurité\ndétails" };
+      vus.push(await deps.recevoirPiece("f1", "a.md", Buffer.from("a"), m1));
+      vus.push(await deps.recevoirPiece("f1", "b.md", Buffer.from("b"), m1));
+      vus.push(await deps.recevoirPiece("f1", "a.md", Buffer.from("c"), { id: "m2", corps: "Étude sécurité" }));
+      return vide;
+    },
+    deps: { maintenant: () => new Date(2026, 11, 9, 14, 2).getTime() },
+  });
+  await service.demarrer(projet);
+  await attendre();
+  await service.arreter();
+  const dossier = path.join("relais-recu", "2026-12-09_etude-securite");
+  assert(vus[0].chemin === path.join(dossier, "a.md") && vus[1].chemin === path.join(dossier, "b.md"), JSON.stringify(vus));
+  assert(vus[2].chemin === path.join(`${dossier}-2`, "a.md"), `demande suivante, même objet : -2 (${vus[2].chemin})`);
+  assert((await fsp.readFile(path.join(projet, vus[0].chemin), "utf8")) === "a", "écrite");
+});
+
 console.log(`veilleurService : ${ok} cas OK`);

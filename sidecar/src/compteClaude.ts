@@ -18,6 +18,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { currentEnv, type PathEnv } from "./appPaths.js";
+import { persoDesactive } from "./interrupteurPerso.js";
 import type { EngineEmitter } from "./engine.js";
 
 export type CompteId = "perso" | "teams";
@@ -46,6 +47,23 @@ const COMPTES: Record<CompteId, { label: string; dossier: ((e: PathEnv) => strin
 /** Commande à lancer pour connecter le compte Teams — celle du CLI, pas la nôtre. */
 export const COMMANDE_CONNEXION_TEAMS = "CLAUDE_CONFIG_DIR=~/.claude-compte2 claude auth login";
 
+// T-251 — interrupteur « compte perso désactivé » : lecture du réglage dans `interrupteurPerso.ts`
+// (le fichier d'identifiants, lui, n'est jamais désérialisé ici : voir l'en-tête).
+export { persoDesactive };
+
+/**
+ * LE point de redirection : sous l'interrupteur, `perso` (explicite ou implicite) devient
+ * `teams`. Aucun repli inverse : `teams` reste `teams`, présent ou non.
+ */
+export function compteEffectif(id: CompteId, e: PathEnv = currentEnv()): CompteId {
+  return id === "perso" && persoDesactive(e) ? "teams" : id;
+}
+
+/** Le compte d'un paramètre absent : `perso`, ou son remplaçant sous l'interrupteur. */
+export function compteParDefautEffectif(e: PathEnv = currentEnv()): CompteId {
+  return compteEffectif(COMPTE_PAR_DEFAUT, e);
+}
+
 /** Id reconnu, ou `null`. `undefined`/`null` ne sont PAS reconnus ici : voir `resoudreCompte`. */
 export function compteConnu(valeur: unknown): CompteId | null {
   return typeof valeur === "string" && Object.prototype.hasOwnProperty.call(COMPTES, valeur)
@@ -70,8 +88,9 @@ export function metaAvecCompte(meta: unknown, compte: CompteId): unknown {
 }
 
 /** Paramètre `compte` d'une requête qui ne lance pas de tour : absent = `perso`, inconnu = `null`. */
-export function compteDemande(brut: unknown): CompteId | null {
-  return brut === undefined || brut === null ? COMPTE_PAR_DEFAUT : compteConnu(brut);
+export function compteDemande(brut: unknown, e: PathEnv = currentEnv()): CompteId | null {
+  const compte = brut === undefined || brut === null ? COMPTE_PAR_DEFAUT : compteConnu(brut);
+  return compte === null ? null : compteEffectif(compte, e);
 }
 
 export function libelleCompte(id: CompteId): string {
@@ -80,7 +99,7 @@ export function libelleCompte(id: CompteId): string {
 
 /** L'env à AJOUTER à celui du processus : vide pour `perso`. */
 export function envCompte(id: CompteId, e: PathEnv = currentEnv()): Record<string, string> {
-  const dossier = COMPTES[id].dossier;
+  const dossier = COMPTES[compteEffectif(id, e)].dossier;
   return dossier ? { CLAUDE_CONFIG_DIR: dossier(e) } : {};
 }
 
@@ -130,7 +149,7 @@ export function etatCompte(id: CompteId, e: PathEnv = currentEnv(), maintenant: 
  * existent : sans second compte, la fonction est invisible (règle 3).
  */
 export function listerComptes(e: PathEnv = currentEnv(), maintenant: number = Date.now()): CompteDecrit[] {
-  const out: CompteDecrit[] = [{ id: "perso", label: COMPTES.perso.label, connecte: true }];
+  const out: CompteDecrit[] = persoDesactive(e) ? [] : [{ id: "perso", label: COMPTES.perso.label, connecte: true }];
   const teams = etatCompte("teams", e, maintenant);
   if (teams.present) out.push({ id: "teams", label: COMPTES.teams.label, connecte: teams.connecte });
   return out;
@@ -150,9 +169,10 @@ export function resoudreCompte(
   e: PathEnv = currentEnv(),
   maintenant: number = Date.now(),
 ): ResolutionCompte {
-  if (brut === undefined || brut === null) return { ok: true, compte: COMPTE_PAR_DEFAUT, env: {} };
-  const compte = compteConnu(brut);
-  if (!compte) return { ok: false, message: `params.compte inconnu : « ${String(brut)} »` };
+  const demande = brut === undefined || brut === null ? COMPTE_PAR_DEFAUT : compteConnu(brut);
+  if (!demande) return { ok: false, message: `params.compte inconnu : « ${String(brut)} »` };
+  // T-251 : sous l'interrupteur, `perso` devient `teams` ICI, avant la vérification d'état.
+  const compte = compteEffectif(demande, e);
   const etat = etatCompte(compte, e, maintenant);
   if (!etat.present || !etat.connecte) {
     const motif = etat.present ? "session expirée" : "aucun identifiant trouvé";

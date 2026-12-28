@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "IAction",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "identifier": "net.duvam.iaction",
   "build": {
     "beforeDevCommand": "npm run dev -w ui",
@@ -20,7 +20,35 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": null,
+      "assetProtocol": {
+        "enable": true,
+        "scope": {
+          "allow": [
+            "$HOME/**/*.png",
+            "$HOME/**/*.PNG",
+            "$HOME/**/*.jpg",
+            "$HOME/**/*.JPG",
+            "$HOME/**/*.jpeg",
+            "$HOME/**/*.JPEG",
+            "$HOME/**/*.gif",
+            "$HOME/**/*.webp",
+            "$HOME/**/*.svg",
+            "$HOME/**/*.bmp",
+            "$TEMP/**/*.png",
+            "$TEMP/**/*.PNG",
+            "$TEMP/**/*.jpg",
+            "$TEMP/**/*.JPG",
+            "$TEMP/**/*.jpeg",
+            "$TEMP/**/*.JPEG",
+            "$TEMP/**/*.gif",
+            "$TEMP/**/*.webp",
+            "$TEMP/**/*.svg",
+            "$TEMP/**/*.bmp"
+          ],
+          "requireLiteralLeadingDot": false
+        }
+      }
     }
   },
   "bundle": {

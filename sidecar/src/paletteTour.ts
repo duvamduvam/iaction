@@ -83,6 +83,17 @@ export const ANNONCE_QUESTION_INTERACTIVE = [
 ].join(" ");
 
 /**
+ * T-235 — même consigne pour le moteur neutre, où l'outil s'appelle `ask_user`
+ * (pas de serveur MCP `studio` : annoncer `mcp__studio__ask_user` y pousserait
+ * le modèle vers un outil inconnu).
+ */
+export const NOM_ASK_USER_NEUTRE = "ask_user";
+export const ANNONCE_QUESTION_NEUTRE = ANNONCE_QUESTION_INTERACTIVE.replace(ASK_USER_TOOL_NAME, NOM_ASK_USER_NEUTRE);
+
+/** Moteur pour lequel la consigne est composée : l'outil de question n'y porte pas le même nom. */
+export type MoteurConsigne = "claude" | "neutre";
+
+/**
  * T-210 — les outils d'action du serveur `studio` (T-219 : `programmer_reveil` aussi), annoncés seulement
  * quand ils sont exposés. Constat du 2026-11-08 : l'agent écrivait « Opus
  * suffit » ou « tu peux lancer /compact » au lieu d'appeler l'outil. La
@@ -93,13 +104,26 @@ export const ANNONCE_CHANGER_MODELE =
   "Quand le modèle n'est pas le bon pour la demande, appelle `mcp__studio__changer_modele` au lieu de signaler le changement en texte.";
 export const ANNONCE_COMPACTER =
   "Quand le contexte doit être compacté, appelle `mcp__studio__compacter` au lieu de demander à l'utilisateur de taper /compact.";
+export const ANNONCE_FERMER_CONVERSATION =
+  "Quand l'utilisateur te demande de fermer cette conversation ou son onglet, appelle `mcp__studio__fermer_conversation` au lieu de lui dire de le faire lui-même.";
 export const ANNONCE_REVEIL =
   "Pour reprendre à une heure donnée ou au reset du quota, appelle `mcp__studio__programmer_reveil` (jamais CronCreate ni ScheduleWakeup, qui ne déclenchent rien) ; le réveil ne part que si l'application IAction reste ouverte.";
+
+/**
+ * T-239 — l'encart « Tâches de fond » affiche la `description` de l'appel qui a
+ * lancé la tâche. Sans elle, il ne reste qu'un libellé tiré de la commande,
+ * forcément plus pauvre (retour utilisateur du 2026-12-11 : « toujours aussi
+ * obscure »). Dite aux tours interactifs (ceux dont l'utilisateur voit l'encart) quand les
+ * outils intégrés, dont `Bash`, sont armés.
+ */
+export const CONSIGNE_TACHES_DE_FOND =
+  "Tâches de fond : tout `Bash` lancé avec `run_in_background` porte une `description` courte qui dit à l'utilisateur ce qui tourne et pourquoi (« Tests du sidecar et de l'interface », « Attente de la fin de l'indexation »), jamais la commande recopiée : c'est elle qu'il lit dans l'encart des tâches de fond.";
 
 /** Ce que le serveur `studio` expose réellement au tour (voir `ServeurStudio`, askUser.ts). */
 export interface OutilsAnnonces {
   changerModele: boolean;
   compacter: boolean;
+  fermerConversation: boolean;
   reveil: boolean;
   /** T-220 — `secrets_lister` exposé : la consigne du coffre l'accompagne. */
   secrets?: boolean;
@@ -144,14 +168,17 @@ export function composerInstructionSysteme(
   annoncerQuestion: boolean,
   outilsIntegres: boolean,
   outilsStudio: OutilsAnnonces | null = null,
+  moteur: MoteurConsigne = "claude",
 ): InstructionSysteme | undefined {
   const morceaux = [
     instructionAgent,
-    annoncerQuestion ? ANNONCE_QUESTION_INTERACTIVE : null,
+    annoncerQuestion ? (moteur === "neutre" ? ANNONCE_QUESTION_NEUTRE : ANNONCE_QUESTION_INTERACTIVE) : null,
     outilsStudio?.changerModele ? ANNONCE_CHANGER_MODELE : null,
     outilsStudio?.compacter ? ANNONCE_COMPACTER : null,
+    outilsStudio?.fermerConversation ? ANNONCE_FERMER_CONVERSATION : null,
     outilsStudio?.reveil ? ANNONCE_REVEIL : null,
     outilsStudio?.secrets ? CONSIGNE_SECRETS : null, // T-220, dite avec l'outil qui la sert
+    annoncerQuestion && outilsIntegres && moteur === "claude" ? CONSIGNE_TACHES_DE_FOND : null, // T-239, tours interactifs
   ].filter(
     (m): m is string => typeof m === "string" && m.trim().length > 0,
   );
